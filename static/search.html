@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Before You Sign: find your place</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --ink:#16181d; --muted:#6b7280; --line:#e5e7eb; --bg:#f7f6f2; --red:#dc2626; --amber:#d97706; --green:#16a34a; --accent:#1d4ed8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:20px 24px 8px; } h1 { margin:0; font-size:28px; letter-spacing:-.02em; } h1 span { color:var(--red); }
+  .tag { color:var(--muted); }
+  form { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap:10px; padding:12px 24px; }
+  label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
+  input, select { font:inherit; padding:9px 11px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  .sliders { grid-column:1/-1; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .sliders b { color:var(--ink); }
+  .needs { grid-column:1/4; display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:14px; }
+  button { font:inherit; font-weight:600; padding:10px 18px; border:0; border-radius:10px; background:var(--ink); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); gap:16px; padding:0 24px 24px; }
+  #map { height:640px; border-radius:14px; border:1px solid var(--line); position:sticky; top:12px; }
+  #status { color:var(--muted); margin-bottom:8px; }
+  .hood { display:inline-block; background:#fff; border:1px solid var(--line); border-radius:99px; padding:2px 10px; margin:0 6px 6px 0; font-size:13px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:10px; cursor:pointer; }
+  .card:hover { border-color:var(--ink); }
+  .row { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+  .fit { font-size:26px; font-weight:800; }
+  .bars { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; margin-top:8px; font-size:11px; color:var(--muted); }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; } .bar i { display:block; height:100%; }
+  .flag { font-size:13px; margin-top:4px; } .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .red { background:var(--red); } .amber { background:var(--amber); } .green { background:var(--green); }
+  a { color:var(--accent); }
+  @media (max-width:900px) { form, .sliders { grid-template-columns:1fr 1fr; } main { grid-template-columns:1fr; } #map { height:340px; position:static; } .needs { grid-column:1/-1; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Before You <span>Sign</span></h1>
+  <div class="tag">Tell us what matters. We find NYC listings and rank them with the city's own records.</div>
+</header>
+<form id="f">
+  <label>Max rent / month<input id="budget" type="number" value="2400" required></label>
+  <label>Bedrooms<select id="beds"><option value="">Any</option><option value="0">Studio</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3+</option></select></label>
+  <label>Work address<input id="work" placeholder="350 5th Ave, Manhattan"></label>
+  <label>Neighborhoods (optional)<input id="hoods" placeholder="leave empty: Claude picks"></label>
+  <div class="sliders" id="sliders"></div>
+  <div class="needs">
+    <label style="flex-direction:row"><input type="checkbox" value="step_free"> Step-free access</label>
+    <label style="flex-direction:row"><input type="checkbox" value="elevator"> Elevator</label>
+    <label style="flex-direction:row"><input type="checkbox" value="bike"> I bike</label>
+    <label style="flex-direction:row"><input type="checkbox" value="car"> I drive</label>
+  </div>
+  <button id="go">Find my place</button>
+</form>
+<main>
+  <div id="map"></div>
+  <div><div id="status"></div><div id="hoodlist"></div><div id="results"></div></div>
+</main>
+<script>
+const PRI = [["maintenance","Maintenance"],["crime","Safety"],["commute","Commute"],["rent","Rent"],["accessibility","Accessibility"]];
+sliders.innerHTML = PRI.map(([k,l]) => `<label>${l}: <b id="v-${k}">3</b><input type="range" min="0" max="5" value="3" id="p-${k}" oninput="document.getElementById('v-${k}').textContent=this.value"></label>`).join('');
+const map = L.map('map').setView([40.73,-73.95], 11);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {attribution:'&copy; OpenStreetMap &copy; CARTO', maxZoom:20}).addTo(map);
+let layer = L.layerGroup().addTo(map);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const col = s => s == null ? '#9ca3af' : s >= 70 ? '#16a34a' : s >= 45 ? '#d97706' : '#dc2626';
+const post = (u, b) => fetch(u, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(b)}).then(r => r.json());
+
+function render(list) {
+  list.sort((a,b) => (b.fit ?? -1) - (a.fit ?? -1));
+  results.innerHTML = list.map((l,i) => `<div class="card" onclick="deep(${i})">
+    <div class="row"><div><b>${esc(l.title || l.address)}</b><div class="tag">${esc(l.address)} · ${l.rent ? '$'+l.rent.toLocaleString() : 'rent ?'}${l.bedrooms != null ? ' · '+l.bedrooms+' BR' : ''} · <a href="${esc(l.url)}" target="_blank" onclick="event.stopPropagation()">${esc(l.source || 'listing')}</a></div></div>
+      <div class="fit" style="color:${col(l.fit)}">${l.fit ?? (l.error ? '–' : '…')}</div></div>
+    ${l.error ? `<div class="flag">⚠ ${esc(l.error)}</div>` : ''}
+    ${l.by_priority ? `<div class="bars">${PRI.map(([k,lab]) => { const v = l.by_priority[k]; return `<div>${lab}<div class="bar"><i style="width:${v ? v.score : 0}%;background:${col(v && v.score)}"></i></div></div>`; }).join('')}</div>` : ''}
+    ${(l.flags || []).slice(0,3).map(f => `<div class="flag"><span class="dot ${esc(f.level)}"></span>${esc(f.text)}</div>`).join('')}
+  </div>`).join('');
+  window._list = list;
+}
+window.deep = i => { const l = window._list[i]; const q = new URLSearchParams({address: l.place ? l.place.label : l.address, listing_url: l.url || ''});
+  window.open('/?' + q, '_blank'); };
+
+f.onsubmit = async e => {
+  e.preventDefault(); go.disabled = true; layer.clearLayers(); results.innerHTML = ''; hoodlist.innerHTML = '';
+  const sreq = { budget: +budget.value, bedrooms: beds.value === '' ? null : +beds.value, work_address: work.value || null,
+    neighborhoods: hoods.value ? hoods.value.split(',').map(s => s.trim()).filter(Boolean) : [],
+    priorities: Object.fromEntries(PRI.map(([k]) => [k, +document.getElementById('p-'+k).value])),
+    needs: [...document.querySelectorAll('.needs input:checked')].map(x => x.value) };
+  status.textContent = 'Claude is picking neighborhoods and searching live listings with Tavily…';
+  try {
+    const found = await post('/api/find', sreq);
+    if (found.error) throw new Error(found.error);
+    hoodlist.innerHTML = (found.neighborhoods || []).map(h => `<span class="hood" title="${esc(h.why)}">${esc(h.name)}</span>`).join('');
+    status.textContent = `Found ${found.listings.length} listings (Claude ran ${found.trace.length} Tavily calls). Checking each against city records…`;
+    const list = found.listings.map(l => ({...l})); render(list);
+    await Promise.all(list.map((l, i) => post('/api/score', {sreq, listing: l}).then(s => {
+      Object.assign(l, s); render(list);
+      if (s.place) L.circleMarker([s.place.lat, s.place.lon], {radius:9, color:'#16181d', weight:1, fillColor:col(s.fit), fillOpacity:.9})
+        .bindTooltip(`${esc(s.address)}: fit ${s.fit}`).addTo(layer);
+    })));
+    if (sreq.work_address) { /* work pin comes back in points */ }
+    status.textContent = `${list.length} listings ranked by your priorities. Click one for the full City Hall file.`;
+    const pts = list.filter(l => l.place).map(l => [l.place.lat, l.place.lon]); if (pts.length) map.fitBounds(pts, {padding:[40,40]});
+  } catch (err) { status.textContent = 'Error: ' + err.message; }
+  finally { go.disabled = false; }
+};
+</script>
+</body>
+</html>

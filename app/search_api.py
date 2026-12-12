@@ -1,0 +1,75 @@
+"""FROZEN search flow (owner: Utsav). Included by main.py.
+
+  POST /api/find   SearchRequest            -> {"neighborhoods", "listings", "trace"}   (finder: Claude + Tavily)
+  POST /api/score  {"sreq", "listing"}      -> listing + place + personal fit, from QUICK lanes (open data only)
+  then the existing deep dive: /api/track/{name} with the listing's address (all lanes, Claude + Tavily)
+
+The UI calls /api/find once, then /api/score for every listing in parallel, and sorts by fit.
+"""
+from __future__ import annotations
+
+import asyncio
+import traceback
+
+from fastapi import APIRouter
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from app.core import SearchRequest, fit_score, geocode, result
+from app.finder import find_listings, rent_score
+from app.tracks import TRACKS
+
+router = APIRouter()
+
+# Lanes that run per search result. They MUST be fast and use no Claude/Tavily when req.quick is True.
+QUICK_TRACKS = ["building", "commute", "neighborhood"]
+
+
+@router.get("/find")
+async def search_page():
+    from app.main import STATIC
+    return FileResponse(STATIC / "search.html")
+
+
+@router.post("/api/find")
+async def api_find(sreq: SearchRequest):
+    try:
+        listings, hoods, trace = await find_listings(sreq)
+        return {"neighborhoods": hoods, "listings": listings, "trace": trace}
+    except Exception as e:
+        traceback.print_exc()
+        return {"neighborhoods": [], "listings": [], "trace": [], "error": f"{type(e).__name__}: {e}"}
+
+
+class ScoreBody(BaseModel):
+    sreq: SearchRequest
+    listing: dict
+
+
+async def _quick(name, place, req):
+    try:
+        return await asyncio.wait_for(TRACKS[name](place, req), 20)
+    except Exception as e:
+        out = result(name, name.title(), summary=f"{type(e).__name__}: {e}")
+        out["error"] = True
+        return out
+
+
+@router.post("/api/score")
+async def api_score(body: ScoreBody):
+    l, sreq = body.listing, body.sreq
+    try:
+        place = await geocode(l["address"])
+    except Exception as e:
+        return {**l, "error": f"couldn't locate address: {e}"}
+    req = sreq.check(place.label, rent=l.get("rent"), quick=True)
+    results = await asyncio.gather(*[_quick(n, place, req) for n in QUICK_TRACKS])
+    rs = rent_score(l.get("rent"), sreq.budget)
+    if rs is not None:
+        results.append(result("listing", "Rent", score=rs, scores={"rent": rs}))
+    fit = fit_score(results, sreq.priorities)
+    top_flags = [f for r in results for f in r.get("flags", []) if f["level"] in ("red", "green")][:6]
+    return {**l, "place": place.dict(), "fit": fit["fit"], "by_priority": fit["by_priority"],
+            "flags": top_flags,
+            "stats": [s for r in results for s in r.get("stats", [])][:8],
+            "points": [p for r in results for p in r.get("points", []) if p.get("kind") in ("subway", "work")][:6]}

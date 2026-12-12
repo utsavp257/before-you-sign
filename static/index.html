@@ -126,6 +126,10 @@ document.getElementById('f').onsubmit = async e => {
     cards.innerHTML = `<div class="card">Error: ${esc(err.message)}</div>`;
   } finally { go.disabled = false; }
 };
+// Deep dive from the search page: /?address=...&listing_url=...  (auto-runs)
+{ const q = new URLSearchParams(location.search);
+  if (q.get('address')) { address.value = q.get('address'); url.value = q.get('listing_url') || '';
+    document.getElementById('f').requestSubmit(); } }
 </script>
 </body>
 </html>

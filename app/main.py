@@ -106,3 +106,8 @@ async def api_verdict(body: VerdictBody):
         traceback.print_exc()
         return {"grade": "?", "headline": f"Verdict unavailable ({type(e).__name__})",
                 "top_reasons": [], "ask_before_signing": []}
+
+
+# Search flow (frozen, owner: Utsav): /find page, /api/find, /api/score. Keep these two lines at the end.
+from app.search_api import router as search_router  # noqa: E402
+app.include_router(search_router)

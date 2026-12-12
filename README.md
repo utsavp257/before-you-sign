@@ -1,7 +1,8 @@
 # Before You Sign
 
-City Hall already has a file on every NYC building. Type an address and get it decoded in 30 seconds:
-violations in plain English, heat history, who really owns it, what's around it on a map, and who to call.
+Tell us your budget and what matters to you: commute, rent, maintenance, safety, accessibility. Claude picks
+neighborhoods and finds real listings with Tavily, then we rank every listing using the city's own records (HPD
+violations, NYPD, live MTA, live Citi Bike). Click one to see its full City Hall file and who to call.
 
 ## Run it
 
@@ -9,7 +10,7 @@ violations in plain English, heat history, who really owns it, what's around it 
 cp .env.example .env        # add ANTHROPIC_API_KEY and TAVILY_API_KEY
 uv sync
 uv run uvicorn app.main:app --reload --port 8000
-# open http://localhost:8000   try: 1520 Sedgwick Ave Bronx
+# search: http://localhost:8000/find   deep dive on one address: http://localhost:8000/
 ```
 
 The building and neighborhood tracks need no keys (NYC Open Data). The listing, landlord and verdict steps need both keys.
@@ -42,41 +43,40 @@ contract, each lane's must/should items and the timeline.
 
 ## The 5 lanes
 
-Everyone says what matters to them: commute, rent, maintenance, safety and accessibility, each weighted 0–5, plus a
-work address, a budget and needs like step-free access. Every lane feeds those priorities, and the app combines them
-into a **personal fit score**.
+Flow: **search page** (budget, beds, work address, priorities 0–5, needs) → **finder** (Claude picks neighborhoods,
+Claude + Tavily find real listings) → **quick ranking** of each listing on open data and live transit → **personal fit
+score** → click a listing for the **deep dive** (every lane in full, with Claude + Tavily).
 
 ### 1. Building: maintenance & accessibility
-**Files:** `app/tracks/building.py` · **Uses:** NYC Open Data + Claude · **Feeds:** maintenance, accessibility
-- Open hazardous violations, heat complaints and elevator complaints, with violations rewritten in plain English by Claude.
-- Accessibility: elevator building or walk-up, number of floors, elevator outages. Red flag if you need step-free access.
-- Heat complaints over the last 3 winters, and what changed in the last 30 days.
+**Files:** `app/tracks/building.py` · **Feeds:** maintenance, accessibility
+- Hazardous violations, heat and elevator complaints; elevator building or walk-up, floors; red flag if you need step-free access.
+- Deep dive: Claude rewrites the violations in plain English.
 
-### 2. Landlord dossier
-**Files:** `app/tracks/landlord.py` · **Uses:** HPD registrations + Claude driving Tavily (Entity, Search) · **Feeds:** maintenance
-- Who's behind the LLC: lawsuits, HPD or Attorney General actions, news and tenant reports, all cited.
-- The landlord's other buildings and their combined hazardous violations, shown on the map.
+### 2. Landlord & who to call
+**Files:** `app/tracks/landlord.py`, `app/tracks/rights.py` · deep dive only
+- Claude + Tavily profile who's behind the LLC (cited), plus the landlord's other buildings and their violations.
+- Council member by name, 311 for heat, rent history, free legal aid.
 
-### 3. Rent & who to call
-**Files:** `app/tracks/listing.py`, `app/tracks/rights.py` · **Uses:** Claude driving Tavily (Research, List, Entity) · **Feeds:** rent
-- Live market rent for the neighborhood compared with your budget and the listing; move-in cost; the FARE Act broker-fee check.
-- Your council member by name, 311 for heat inspections, the rent history if the building is likely stabilized, and free legal aid nearby.
+### 3. Finder & rent (critical path)
+**Files:** `app/finder.py`, `app/tracks/listing.py` · **Feeds:** rent
+- Claude picks neighborhoods for your budget, commute and priorities, then drives Tavily to find real listings with
+  address, rent and URL. It never invents listings.
+- Deep dive: live market rent vs. your budget, move-in cost, FARE Act broker-fee check.
 
 ### 4. Commute & safety
-**Files:** `app/tracks/commute.py`, `app/tracks/neighborhood.py` · **Uses:** live MTA, Citi Bike and routing, plus NYPD and 311 · **Feeds:** commute, crime, accessibility
-- Door-to-door time to work by subway, Citi Bike, car/Uber and walking.
-- Live MTA alerts on your lines, live Citi Bike dock availability, and step-free stations with live elevator status.
-- Crime within 250 m compared with the precinct average; noise and rodent complaints.
+**Files:** `app/tracks/commute.py`, `app/tracks/neighborhood.py` · **Feeds:** commute, crime, accessibility
+- Door-to-door time by subway (with the line), Citi Bike, car/Uber and walking; live MTA alerts; live Citi Bike
+  docks; step-free stations with live elevator status.
+- Crime compared with the precinct average; deep dive adds live block news.
 
-### 5. Priorities, UI, verdict & demo
-**Files:** `static/index.html`, `app/main.py` · **Uses:** Leaflet, Claude
-- The "What matters to you" panel: work address, budget, priority sliders and needs.
-- The personal fit score with a breakdown per priority, and a verdict headline that reflects your priorities.
-- Map layers for subway, Citi Bike, work, crime, 311 and portfolio; "Who to call"; persona buttons for the demo.
-- Owns the demo script and the recording.
+### 5. Search page, UI, verdict & demo
+**Files:** `static/search.html`, `static/index.html`, `app/main.py`
+- The search page: priority sliders and needs, ranked listing cards with a bar per priority, map pins coloured by fit, persona buttons.
+- The deep dive: verdict with personal fit, map layers, "Who to call". Owns the demo recording.
 
 ### Check before you push
 ```bash
+uv run python scripts/find.py --budget 2400 --beds 1 --work "350 5th Ave Manhattan"     # finder + ranking (needs keys)
 uv run python scripts/try.py <building|landlord|rights|listing|commute|neighborhood|all> "1520 Sedgwick Ave Bronx" \
   --work "350 5th Ave Manhattan" --budget 2400 --priority commute=5 --needs step_free
 ```

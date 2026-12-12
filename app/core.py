@@ -73,9 +73,28 @@ class CheckRequest(BaseModel):
     budget: int | None = None                # max monthly rent, dollars
     priorities: dict[str, int] = {}          # PRIORITIES -> 0 (don't care) .. 5 (dealbreaker)
     needs: list[str] = []                    # e.g. ["step_free", "elevator", "bike"]
+    bedrooms: int | None = None
+    rent: int | None = None                  # this listing's rent, when known (search results)
+    quick: bool = False                      # True while ranking search results: NO Claude/Tavily, < 5 s
 
     def weight(self, key: str) -> int:
         return int(self.priorities.get(key, 3))
+
+
+class SearchRequest(BaseModel):
+    """What the person tells us on the search page."""
+    work_address: str | None = None
+    budget: int
+    bedrooms: int | None = None              # 0 = studio
+    priorities: dict[str, int] = {}
+    needs: list[str] = []
+    neighborhoods: list[str] = []            # optional; empty = Claude picks
+    max_listings: int = 10
+
+    def check(self, address: str, rent: int | None = None, quick: bool = True) -> "CheckRequest":
+        return CheckRequest(address=address, work_address=self.work_address, budget=self.budget,
+                            priorities=self.priorities, needs=self.needs, bedrooms=self.bedrooms,
+                            rent=rent, quick=quick)
 
 
 @dataclass
