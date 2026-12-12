@@ -185,11 +185,12 @@ async def run(place: Place, req) -> dict:
 
     async def web():
         names = list(dict.fromkeys(p["name"] for p in people))
-        return await claude_agent(
+        # own cap below main.py's 75 s, so a slow web search can't take the portfolio down with it
+        return await asyncio.wait_for(claude_agent(
             SYSTEM, f"Building: {place.label}\nBorough: {place.borough}\n"
                     f"HPD-registered contacts: {people or 'none found'}\n"
                     f"Search for these people/companies, the building address, and tenant reports.\n"
-                    f"Names to search: {names[:4]}", max_turns=4)
+                    f"Names to search: {names[:4]}", max_turns=4), timeout=45)
 
     pf_res, web_res = await asyncio.gather(_portfolio(place, reg, rows), web(), return_exceptions=True)
 
