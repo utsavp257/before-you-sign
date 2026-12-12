@@ -784,6 +784,8 @@ renderChips(); showHome(); toggleLayers();
       let name = a.slice(2).join(","); try { name = decodeURIComponent(name); } catch {}
       return {name: name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`, lat, lon}; };
     const f = parse(q.get("from")), t = parse(q.get("to"));
+    if(q.get("stepfree") === "1"){ S.access.stepFree = true; store.set("lane4.access", S.access); const b = $("accessBtn"); if(b) b.style.background = "#e8f0fe"; }
+    if(q.get("when") === "now") S.when = "now";
     if(f && t){ map.setView([(f.lat+t.lat)/2, (f.lon+t.lon)/2], 12); openDirections(f, t); }
   } catch(e){ console.error(e); }
 })();

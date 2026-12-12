@@ -547,7 +547,17 @@ function renderMatch(h) {
     ${partial ? `<small class="partial">Some data didn't load; the match uses what did.</small>` : ''}</div>`;
 }
 
+function plannerHref(r) {
+  const w = ((r && r.points) || (window._commutePoints || [])).find(p => p.kind === 'work'), h = current && current.place;
+  if (!(w && h && isFinite(h.lat) && isFinite(h.lon))) return null;
+  const needs = (profile && profile.needs) || [];
+  const sf = needs.includes('step_free') || needs.includes('elevator') ? '&stepfree=1' : '';
+  return `/lane4/commute?from=${h.lat},${h.lon},${encodeURIComponent(h.label || '')}&to=${w.lat},${w.lon},${encodeURIComponent(String(w.label || '').replace(/^Work:\s*/, ''))}${sf}&when=now`;
+}
+document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[data-planner]'); if (!a) return;
+  const r = (window._commuteResult) || null; const href = plannerHref(r); if (href) a.href = href; });
 function lane(r) {
+  if (r && r.track === 'commute') window._commuteResult = r;
   const figures = (r.stats || []).length ? `<div class="figures">${r.stats.map(s =>
     `<div class="figure"><b>${esc(s.value)}</b><span>${esc(s.label)}${s.note ? `, ${esc(s.note)}` : ''}</span></div>`).join('')}</div>` : '';
   const findings = (r.flags || []).filter(f => !/<invoke|<parameter|no JSON|Traceback/i.test(String(f.text))).map(f => `<div class="finding"><i class="${esc(f.level)}" aria-label="${esc(f.level)}"></i>
@@ -556,10 +566,8 @@ function lane(r) {
     r.trace.map(t => `<li>${t.tool === 'read_pages' ? 'Read' : 'Searched'}: ${esc(t.input.query || (t.input.urls || []).join(', '))}</li>`).join('')}</ul></details>` : '';
   const summary = (r.actions || []).length && /\d+\s+things?\s+you\s+can\s+do/i.test(r.summary || '') ? 'See Who to call above.' : r.summary;
   return `<h3><span>${esc(r.title)}</span>${r.score != null ? `<span class="bullet ${band(r.score)}" aria-label="score ${r.score}">${r.score}</span>` : ''}</h3>
-    <p class="summary">${esc(summary)}</p>${figures}${findings}${r.track === 'commute' ? (r.actions || []).map(a => {
-      const w = (r.points || []).find(p => p.kind === 'work'), h = current && current.place;
-      const href = w && h ? `/lane4/commute?from=${h.lat},${h.lon},${encodeURIComponent(h.label || '')}&to=${w.lat},${w.lon},${encodeURIComponent(String(w.label || '').replace(/^Work:\s*/, ''))}` : a.url;
-      return `<p class="planner"><a href="${esc(href)}" target="_blank" rel="noopener">${esc(a.label)}</a> <span class="sub">${esc(a.detail)}</span></p>`;}).join('') : ''}${trace}
+    <p class="summary">${esc(summary)}</p>${figures}${findings}${r.track === 'commute' ? (() => { const a = (r.actions || [])[0] || {}; const href = plannerHref(r) || a.url || '/lane4/commute';
+      return `<p class="planner"><a data-planner href="${esc(href)}" target="_blank" rel="noopener">${esc(a.label || 'Plan this commute step by step')}</a> <span class="sub">${esc(a.detail || 'Opens the planner with your home, work and needs filled in')}</span></p>`; })() : ''}${trace}
     <details class="more"><summary>Raw records</summary><pre>${esc(JSON.stringify(r.data, null, 2))}</pre></details>`;
 }
 
