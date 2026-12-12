@@ -64,7 +64,7 @@ class TrackBody(BaseModel):
 
 
 TRACK_TIMEOUT = float(os.getenv("TRACK_TIMEOUT", "75"))
-CACHE_TTL = float(os.getenv("CACHE_TTL", "1800"))   # 30 min: a home's report is reused, and opens instantly
+CACHE_TTL = float(os.getenv("CACHE_TTL", "10800"))   # 3 h: a home's report is reused, and opens instantly
 _cache: dict[str, tuple[float, dict]] = {}
 _inflight: dict[str, asyncio.Task] = {}
 
