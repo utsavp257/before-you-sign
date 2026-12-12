@@ -29,7 +29,8 @@ Judges score 1–5 on: **Local impact** (breaks ties) · **It works** · **Real 
 | 1. City Hall's file, decoded | | `app/tracks/building.py` | `building` |
 | 2. Landlord dossier | | `app/tracks/landlord.py` | `landlord` |
 | 3. Who to call & your rights | | `app/tracks/rights.py`, `app/tracks/listing.py` | `rights`, `listing` |
-| 4. Map, verdict & demo | | `app/tracks/neighborhood.py`, `static/index.html`, `app/main.py` | `neighborhood` + verdict |
+| 4. Neighborhood & live news | | `app/tracks/neighborhood.py` | `neighborhood` |
+| 5. UI, verdict & demo | | `static/index.html`, `app/main.py` | the page + verdict |
 
 ## 1. Setup (5 minutes)
 
@@ -54,7 +55,7 @@ git checkout -b lane-<n>-<name>                       # e.g. lane-2-landlord
 ## 3. The contract (every lane returns this)
 
 Build it with `result(...)` from `app/core.py`. The UI renders every field generically, so **you never touch the UI**
-(except lane 4).
+(except lane 5).
 
 ```python
 from app.core import CheckRequest, Place, result, flag, soql, claude_json, claude_agent, dataset_url
@@ -166,23 +167,51 @@ Note: Tavily `research()` is asynchronous and slow. Only use it if it returns in
 
 **Done when:** the card shows a named council member with contact details plus 4+ specific actions, `Claude ran N Tavily calls`, in under 40 s.
 
-### Lane 4: Map, verdict & demo · `neighborhood.py`, `static/index.html`, `app/main.py`
-*You own what the judges see. Stop adding features at 2:15.*
+### Lane 4: Neighborhood & live news · `neighborhood.py`
+*Backend only. What's happening on this block, as map points and flags. Works today (crime, 311, footprint).*
 
 **Must**
-1. **Map legend + layer toggles** (crime / 311 / portfolio / footprint) with `L.control.layers`. Give each `kind` its
-   own colour. Unknown kinds fall back to grey, so other lanes can add kinds safely.
-2. **Verdict banner:** grade, headline and reasons (`/api/verdict` already exists), then a **"Who to call"** list built
-   from every result's `actions` (mostly lane 3's). Colour the building footprint by grade.
-3. **Loading state:** show "Claude is searching…" on agent cards while they wait (they take 20–40 s).
+1. **Live block news** (Tavily Search, *Ready for Anything* crossover): `claude_agent` with `web_search`
+   (topic `news`, time_range `month`) for the address, cross streets and neighborhood: fires, building collapses,
+   shootings, outages, construction accidents, tenant rallies. Return cited flags and pass `trace=trace`.
+2. **Stats tiles:** `Felonies within 250 m (YTD)`, `Noise complaints (90 days)`, `Rodent complaints (90 days)`.
+3. **Crime compared to the precinct:** compare the 250 m felony count with the precinct average
+   (`addr_pct_cd` in `5uac-w243`; `building_facts(place)["police_precinct"]`). Flag as "higher" or "lower than
+   the precinct average" instead of only a raw count.
 
 **Should**
-4. Live block news: `claude_agent` with `web_search` (topic `news`, time_range `month`) for the address and block, as flags.
-5. Subway stations within 500 m as map points.
-6. **Demo:** owns the script and recording (below). Before recording, start the server with
-   `DEMO_CACHE=1 uv run uvicorn app.main:app --port 8000` and run the demo address once, so the recorded run is instant.
+4. **Subway stations within 500 m** as `points` with `kind="subway"` and walking minutes in the label (MTA stations are
+   on Open Data; find the dataset in the catalog, or use `web_search`).
+5. Active construction within 150 m (DOB NOW permits `rbx6-tga4`) as `kind="construction"` points.
+6. Flood zone flag (another Ready-for-Anything crossover).
 
-**Done when:** a full run on the demo address shows every card, the map with legend, and a verdict with "Who to call".
+**Point kinds you emit:** `crime`, `311`, `subway`, `construction`, `news` (when the article names a location).
+Lane 5 colours them; unknown kinds render grey, so add new kinds freely.
+
+**Done when:** the card shows 3+ stat tiles, a precinct comparison and cited news flags with `Claude ran N Tavily
+calls`, and `try.py neighborhood` is ✅ in under 40 s.
+
+### Lane 5: UI, verdict & demo · `static/index.html`, `app/main.py`
+*You own what the judges see, and the recording. Stop adding features at 2:15.*
+
+**Must**
+1. **Map legend + layer toggles** with `L.control.layers`: one layer per point `kind` (`crime`, `311`, `portfolio`,
+   `subway`, `construction`, `news`) plus the footprint. Give each kind its own colour; unknown kinds are grey.
+2. **Verdict banner:** grade, headline and reasons (`/api/verdict` already exists), then a **"Who to call"** list
+   built from every result's `actions` (mostly lane 3's). Colour the building footprint by grade.
+3. **Loading state:** show "Claude is searching the web…" on cards while they wait (agent lanes take 20–40 s).
+4. **Make it look like a product:** a clear hero line, readable cards, and the "Claude ran N Tavily calls" trace
+   easy to spot.
+
+**Should**
+5. Tune the verdict prompt in `main.py` so it weighs heat, Class C and harassment above noise, and cites the lane each reason came from.
+6. A "Try an example" button that fills in the demo address.
+
+**Demo:** you own the script and recording (section 7). Before recording, start the server with
+`DEMO_CACHE=1 uv run uvicorn app.main:app --port 8000` and run the demo address once, so the recorded run is instant.
+
+**Done when:** a full run on the demo address shows every card, the map with legend and toggles, and a verdict with
+"Who to call".
 
 ---
 

@@ -9,5 +9,5 @@ TRACKS = {
     "landlord": landlord.run,      # lane 2
     "rights": rights.run,          # lane 3
     "listing": listing.run,        # lane 3 (only shows when a listing is given)
-    "neighborhood": neighborhood.run,  # lane 4
+    "neighborhood": neighborhood.run,  # lane 4 (lane 5 owns the UI + verdict)
 }

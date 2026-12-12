@@ -40,7 +40,7 @@ p=asyncio.run(geocode('1520 Sedgwick Ave Bronx')); print(asyncio.run(t.run(p, No
 **Read [SPEC.md](SPEC.md) before writing code.** It covers lane ownership, the frozen files, the git flow, the result
 contract, each lane's must/should items and the timeline.
 
-## The 4 lanes
+## The 5 lanes
 
 ### 1. City Hall's file, decoded
 **Files:** `app/tracks/building.py` · **Uses:** NYC Open Data + Claude
@@ -72,13 +72,21 @@ Turns the findings into things you can do.
 - Tenant organizations and free legal aid nearby, plus warming centers if the building has heat problems.
 - If you paste a listing: the FARE Act broker-fee check and the fee caps.
 
-### 4. Map, verdict & demo
-**Files:** `app/tracks/neighborhood.py`, `static/index.html`, `app/main.py` · **Uses:** NYPD + 311 open data, Leaflet, Claude
+### 4. Neighborhood & live news
+**Files:** `app/tracks/neighborhood.py` · **Uses:** NYPD + 311 + DOB open data, Claude driving Tavily (Search)
+
+What's happening on this block.
+- Crime within 250 m compared to the precinct average, plus noise and rodent complaints.
+- Live block news from Tavily: fires, outages, construction accidents, tenant rallies, all cited.
+- Subway stations and active construction nearby, as map points.
+
+### 5. UI, verdict & demo
+**Files:** `static/index.html`, `app/main.py` · **Uses:** Leaflet, Claude
 
 What the judges see.
-- Map with the building footprint, crime and 311 dots and the landlord's portfolio, with a legend and layer toggles.
+- Map with the building footprint and every lane's points, with a legend and layer toggles.
 - Verdict banner: an A–F grade and the top reasons, then "Who to call", gathered from every lane.
-- Live block news from Tavily, and subway stations nearby.
+- Loading states and polish, so the run looks like a product.
 - Owns the demo script and the recording.
 
 ### Check before you push
