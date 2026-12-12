@@ -41,6 +41,19 @@ async def api_find(sreq: SearchRequest):
         return {"neighborhoods": [], "listings": [], "trace": [], "error": "The listing search didn't finish. Try again."}
 
 
+@router.get("/api/area")
+async def api_area(lat: float, lon: float):
+    """Neighborhood name at a map point, so the map can search where the person is looking."""
+    from app.core import http
+    try:
+        r = await http.get("https://geosearch.planninglabs.nyc/v2/reverse",
+                           params={"point.lat": lat, "point.lon": lon, "size": 1})
+        p = r.json()["features"][0]["properties"]
+        return {"name": p.get("neighbourhood") or p.get("locality"), "borough": p.get("borough")}
+    except Exception:
+        return {"name": None, "borough": None}
+
+
 class ScoreBody(BaseModel):
     sreq: SearchRequest
     listing: dict

@@ -86,6 +86,21 @@ async def run(place: Place, req) -> dict:
         geojson = {"type": "Feature", "geometry": fp[0]["the_geom"],
                    "properties": {"height_ft": fp[0].get("height_roof"), "year": fp[0].get("construction_year")}}
 
+    # Home report: lane 4's comparison against the city and the precinct gives the count context.
+    if not getattr(req, "quick", False):
+        try:
+            from app.lane4 import neighborhood as lane4
+            ctx = await asyncio.wait_for(asyncio.to_thread(lane4.neighborhood_summary, place.lat, place.lon, place.label), 35)
+            vs_city, vs_pct = ctx.get("label_vs_city"), ctx.get("label_vs_precinct")
+            if vs_city and vs_pct:
+                worse = "higher" in vs_city.lower()
+                flags.insert(0, flag("amber" if worse else "green",
+                                     f"Violent crime within 400 m over the last year: {vs_city.lower()} for NYC, "
+                                     f"{vs_pct.lower()} for precinct {ctx.get('precinct')}",
+                                     "https://data.cityofnewyork.us/d/qgea-i56i"))
+        except Exception:
+            pass
+
     crime_txt = f"{len(felonies)} felonies (250 m, {period})" if crime_ok else "NYPD data unavailable"
     sr_txt = f"{sum(sr_types.values())} 311 requests (150 m, 90 days)" if sr_ok else "311 data unavailable"
     final = max(0, score) if crime_ok and sr_ok else None

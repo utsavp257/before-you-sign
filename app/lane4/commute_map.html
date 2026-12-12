@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NYC Getting Around</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{--blue:#1a73e8;--blue-d:#1557b0;--text:#202124;--muted:#5f6368;--line:#dadce0;--bg:#fff;--soft:#f1f3f4;
+        --good:#188038;--good-bg:#e6f4ea;--warn:#b06000;--warn-bg:#fef7e0;--bad:#c5221f;--bad-bg:#fce8e6;font-size:17px}
+  html.big{font-size:21px}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;color:var(--text);font-family:Roboto,"Segoe UI",-apple-system,Arial,sans-serif;line-height:1.45}
+  #map{position:fixed;inset:0;z-index:0}
+  button{font:inherit;cursor:pointer}
+  :focus-visible{outline:3px solid #fbbc04;outline-offset:2px}
+
+  /* left panel, like Google Maps */
+  #panel{position:fixed;top:12px;left:12px;width:440px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);
+         background:var(--bg);border-radius:14px;box-shadow:0 2px 12px rgba(0,0,0,.25);z-index:500;display:flex;flex-direction:column;overflow:hidden}
+  #searchRow{display:flex;align-items:center;gap:6px;padding:8px 8px 8px 14px;border-bottom:1px solid var(--line)}
+  #search{flex:1;border:0;font:inherit;font-size:1.05rem;padding:10px 4px;outline:none;min-width:0}
+  .iconbtn{border:0;background:none;width:44px;height:44px;border-radius:50%;font-size:1.2rem;color:var(--muted);display:flex;align-items:center;justify-content:center}
+  .iconbtn:hover{background:var(--soft)}
+  #dirBtn{background:var(--blue);color:#fff}
+  #dirBtn:hover{background:var(--blue-d)}
+  #sugg{border-bottom:1px solid var(--line)}
+  #sugg:empty{display:none}
+  #sugg button{display:block;width:100%;text-align:left;border:0;background:none;padding:12px 16px;border-top:1px solid var(--soft)}
+  #sugg button:hover,#sugg button:focus{background:var(--soft)}
+  #body{overflow-y:auto;padding:12px 16px 18px}
+
+  h2{font-size:1.3rem;margin:4px 0 2px;font-weight:500}
+  h3{font-size:.95rem;margin:16px 0 8px;font-weight:600}
+  p{margin:6px 0}
+  .muted{color:var(--muted)}.small{font-size:.88rem}
+  .btn{border:1px solid var(--line);background:#fff;color:var(--blue);border-radius:999px;padding:10px 18px;min-height:46px;font-weight:500}
+  .btn:hover{background:#f6fafe}
+  .btn.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+  .btn.primary:hover{background:var(--blue-d)}
+  .btn.block{width:100%;margin:6px 0;border-radius:12px;text-align:left;display:flex;align-items:center;gap:12px;color:var(--text)}
+  .btn.block .ic{font-size:1.4rem;width:30px;text-align:center}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line)}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 14px;white-space:nowrap;min-height:40px}
+  .chip:hover{background:var(--soft)}
+  .chip.on{background:#e8f0fe;border-color:#d2e3fc;color:var(--blue-d)}
+  .back{border:0;background:none;color:var(--blue);padding:6px 0;font-weight:500}
+
+  .field{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:2px 4px 2px 12px;margin:6px 0;position:relative}
+  .field label{color:var(--muted);width:44px;font-size:.88rem}
+  .field input{flex:1;border:0;font:inherit;padding:10px 0;outline:none;min-width:0}
+  .fsugg{position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:10px;z-index:10;box-shadow:0 4px 12px rgba(0,0,0,.15)}
+  .fsugg button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px}
+  .fsugg button:hover{background:var(--soft)}
+
+  .modes{display:flex;gap:6px;overflow-x:auto;margin:10px 0 4px;padding-bottom:4px}
+  .mode{border:1px solid var(--line);background:#fff;border-radius:12px;padding:6px 10px;min-width:78px;text-align:center}
+  .mode b{display:block;font-size:1.3rem}
+  .mode span{display:block;font-size:.78rem;color:var(--muted)}
+  .mode.on{background:#e8f0fe;border-color:var(--blue)}
+  .mode.on span{color:var(--blue-d)}
+
+  .access{background:#e8f0fe;border-radius:12px;padding:10px 12px;margin:8px 0}
+  .switch{display:flex;align-items:center;gap:12px;padding:8px 0;cursor:pointer}
+  .switch input{width:24px;height:24px;accent-color:var(--blue);flex-shrink:0}
+
+  .card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0;cursor:pointer;background:#fff}
+  .card:hover{box-shadow:0 1px 6px rgba(0,0,0,.12)}
+  .card.on{border:2px solid var(--blue);padding:11px 13px}
+  .bigt{font-size:1.35rem;font-weight:500}
+  .price{font-size:1.15rem;font-weight:500;color:var(--good)}
+  .tag{display:inline-block;font-size:.78rem;padding:2px 8px;border-radius:6px;margin:2px 4px 2px 0;font-weight:500}
+  .t-good{background:var(--good-bg);color:var(--good)}.t-warn{background:var(--warn-bg);color:var(--warn)}.t-bad{background:var(--bad-bg);color:var(--bad)}.t-info{background:#e8f0fe;color:var(--blue-d)}
+  .bullet{display:inline-flex;width:1.5em;height:1.5em;border-radius:50%;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;color:#fff;margin-right:2px;vertical-align:middle}
+  .busb{display:inline-block;background:#0039a6;color:#fff;font-weight:700;border-radius:4px;padding:0 6px;font-size:.85rem}
+
+  .steps{margin:6px 0 0;padding:0;list-style:none}
+  .step{display:grid;grid-template-columns:36px 1fr;gap:10px;padding:12px 0;border-top:1px solid var(--soft)}
+  .step .ic{font-size:1.5rem;text-align:center}
+  .step .what{font-weight:500}
+  .step .meta{color:var(--muted);font-size:.9rem}
+  .step .cost{font-weight:500}
+  .elev{margin-top:6px;padding:8px 10px;border-radius:8px;font-size:.9rem}
+  .changebtn{margin-top:8px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;color:var(--blue);font-weight:500;min-height:40px}
+  .chooser{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:8px}
+  .chooser button{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:none;padding:12px 8px;border-radius:8px;text-align:left}
+  .chooser button:hover{background:var(--soft)}
+  .chooser button:disabled{opacity:.45;cursor:not-allowed}
+  .warnline{color:var(--warn);font-size:.9rem;margin-top:4px}
+  .total{background:var(--soft);border-radius:12px;padding:10px 14px;margin:10px 0}
+  .bar{height:14px;background:var(--blue);border-radius:4px}
+  details{margin:6px 0}details summary{cursor:pointer;font-weight:500;padding:6px 0}
+
+  #fabs{position:fixed;right:14px;bottom:28px;z-index:500;display:flex;flex-direction:column;gap:10px}
+  .fab{width:52px;height:52px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:1.3rem;font-weight:700;color:var(--muted)}
+  .fab:hover{background:var(--soft)}
+  #layerMenu{position:fixed;right:76px;bottom:28px;z-index:500;background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.3);padding:12px 16px;display:none;width:270px}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#323232;color:#fff;padding:12px 18px;border-radius:8px;z-index:900;display:none;max-width:90vw}
+  .leaflet-popup-content{font-size:.95rem;margin:12px 14px;min-width:230px}
+  .leaflet-control-zoom a{width:40px!important;height:40px!important;line-height:40px!important;font-size:22px!important}
+  .leaflet-top.leaflet-right{top:6px}
+
+  @media (max-width:700px){
+    #panel{top:auto;bottom:0;left:0;width:100%;max-width:100%;max-height:62vh;border-radius:16px 16px 0 0}
+    #panel.top{top:0;bottom:auto;border-radius:0 0 16px 16px}
+    #fabs{bottom:auto;top:12px}
+    #layerMenu{bottom:auto;top:12px}
+    .leaflet-control-zoom{display:none}
+  }
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Map of New York City"></div>
+
+<div id="panel">
+  <div id="searchRow">
+    <span aria-hidden="true" style="font-size:1.2rem">🔍</span>
+    <input id="search" type="text" autocomplete="off" placeholder="Search an address or place in NYC" aria-label="Search an address or place in New York City">
+    <button class="iconbtn" id="clearBtn" aria-label="Clear search" title="Clear">✕</button>
+    <button class="iconbtn" id="dirBtn" aria-label="Directions" title="Directions">➜</button>
+  </div>
+  <div id="sugg" role="listbox"></div>
+  <div class="chips" id="chips"></div>
+  <div id="body"></div>
+</div>
+
+<div id="fabs">
+  <button class="fab" id="textBtn" aria-label="Make text bigger or smaller" title="Text size">A+</button>
+  <button class="fab" id="accessBtn" aria-label="Accessibility settings" title="Accessibility">♿</button>
+  <button class="fab" id="layerBtn" aria-label="Map layers" title="Map layers">◫</button>
+  <button class="fab" id="meBtn" aria-label="Show my location" title="My location">◎</button>
+</div>
+<div id="layerMenu" role="dialog" aria-label="Map layers">
+  <b>Show on map</b>
+  <label class="switch"><input type="checkbox" id="lyrStations" checked> 🚇 Subway stations</label>
+  <label class="switch"><input type="checkbox" id="lyrElevOnly"> 🛗 Only stations with elevators</label>
+  <label class="switch"><input type="checkbox" id="lyrElev"> ⚠️ Broken elevators</label>
+  <label class="switch"><input type="checkbox" id="lyrCiti"> 🚲 Citi Bike docks</label>
+  <label class="switch"><input type="checkbox" id="lyrCrime"> 🛡 Crime (around last place checked)</label>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(() => {
+const API = window.COMMUTE_API_BASE || (location.pathname.startsWith("/lane4") ? "/lane4" : "");
+const LINE_COLORS = {A:"#0039A6",C:"#0039A6",E:"#0039A6",B:"#FF6319",D:"#FF6319",F:"#FF6319",M:"#FF6319",G:"#6CBE45",J:"#996633",Z:"#996633",L:"#A7A9AC",N:"#FCCC0A",Q:"#FCCC0A",R:"#FCCC0A",W:"#FCCC0A","1":"#EE352E","2":"#EE352E","3":"#EE352E","4":"#00933C","5":"#00933C","6":"#00933C","7":"#B933AD",S:"#808183",SI:"#0039A6"};
+const ICON = {walk:"🚶",citibike:"🚲",subway:"🚇",bus:"🚌",uber:"🚕",transit:"🚇"};
+const TABS = [
+  {key:"best",    label:"Best",      modes:["walk","citibike","subway","bus","uber"]},
+  {key:"transit", label:"Subway/Bus",modes:["walk","subway","bus"]},
+  {key:"walk",    label:"Walk",      modes:["walk"]},
+  {key:"citibike",label:"Citi Bike", modes:["walk","citibike"]},
+  {key:"uber",    label:"Uber",      modes:["uber"]},
+];
+
+// ---------- storage
+const mem = {};
+const store = {
+  get(k, d){ try { const v = JSON.parse(localStorage.getItem(k)); return v ?? mem[k] ?? d; } catch { return mem[k] ?? d; } },
+  set(k, v){ mem[k] = v; try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+// ---------- state
+const S = {
+  view:"home", place:null, from:null, to:null, plan:null, route:null, tab:"best", when:"now",
+  places: store.get("lane4.places", {}), trips: store.get("lane4.routes", []),
+  apartments: store.get("lane4.apartments", []), anchor: store.get("lane4.anchor", "Work"),
+  access: store.get("lane4.access", {stepFree:false, slow:false, speak:false}),
+  me:null, meWatch:null, uberNow:null, stopMarkers:[], pick:null, stations:null,
+};
+
+// ---------- helpers
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtT = iso => iso ? new Date(iso).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}) : "";
+const mins = m => m >= 60 ? `${Math.floor(m/60)} hr ${Math.round(m%60)} min` : `${Math.max(1, Math.round(m))} min`;
+const money = n => n === 0 ? "Free" : `$${n.toFixed(2)}`;
+const short = n => (n || "").split(",")[0];
+const dist = m => m >= 1000 ? `${(m/1609).toFixed(1)} mi` : `${Math.round(m * 3.28 / 10) * 10} ft`;
+function toast(t, ms = 3500){ const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", ms); }
+async function api(path, body){
+  const r = await fetch(API + path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+  if(!r.ok){ let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+  return r.json();
+}
+function bullet(line, mode){
+  if(!line) return ICON[mode] || "";
+  if(mode === "bus") return `<span class="busb">${esc(line)}</span>`;
+  const c = LINE_COLORS[line] || "#666", dark = ["N","Q","R","W"].includes(line);
+  return `<span class="bullet" style="background:${c};color:${dark?"#000":"#fff"}" aria-label="${esc(line)} train">${esc(line)}</span>`;
+}
+const lineB = l => [l.line, ...(l.alt_lines || [])].filter(Boolean).map(x => bullet(x, l.mode)).join("");
+const lineWords = l => [l.line, ...(l.alt_lines || [])].filter(Boolean).join(", ");
+function safetyWords(score){
+  if(score == null) return {t:"No crime data", c:"t-info"};
+  if(score >= 60) return {t:"Safer than most of NYC", c:"t-good"};
+  if(score >= 40) return {t:"About average for NYC", c:"t-warn"};
+  return {t:"More crime than most of NYC", c:"t-bad"};
+}
+function prefs(){
+  const tab = TABS.find(t => t.key === S.tab);
+  return {modes: tab.modes, accessible: S.access.stepFree, walk_kmh: S.access.slow ? 3.4 : undefined,
+          max_walk_m: S.access.stepFree || S.access.slow ? 450 : undefined, optimize:"fastest"};
+}
+function routeCategory(r){ return (r.modes.includes("subway") || r.modes.includes("bus")) ? "transit" : r.modes[0]; }
+function costRange(r){
+  const u = r.legs.find(l => l.mode === "uber" && l.fare_range);
+  if(!u) return money(r.cost);
+  const fixed = r.cost - u.cost;
+  return `$${Math.round(fixed + u.fare_range.low)}–${Math.round(fixed + u.fare_range.high)}`;
+}
+function speak(text){ if(!S.access.speak || !window.speechSynthesis) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = .9; speechSynthesis.speak(u); }
+
+// ---------- map
+const map = L.map("map", {zoomControl:false}).setView([40.7128, -73.95], 12);
+L.control.zoom({position:"topright"}).addTo(map);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+  attribution:'&copy; OpenStreetMap contributors &copy; CARTO', maxZoom:19, subdomains:"abcd"}).addTo(map);
+map.setMaxBounds([[40.40, -74.40], [41.00, -73.55]]);
+const layers = {
+  route:L.layerGroup().addTo(map), stops:L.layerGroup().addTo(map), pins:L.layerGroup().addTo(map),
+  stations:L.layerGroup().addTo(map), citi:L.layerGroup(), elev:L.layerGroup(), crime:L.layerGroup(),
+  apts:L.layerGroup().addTo(map), me:L.layerGroup().addTo(map),
+};
+const pinIcon = (emoji, size = 30) => L.divIcon({className:"", html:`<div style="font-size:${size}px;line-height:1;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))">${emoji}</div>`, iconSize:[size,size], iconAnchor:[size/2,size]});
+
+// ---------- search box (Google-style)
+let sTimer;
+$("search").addEventListener("input", () => { clearTimeout(sTimer); sTimer = setTimeout(() => suggest($("search").value), 250); });
+$("search").addEventListener("keydown", async e => {
+  if(e.key === "Enter"){ const res = await geocode($("search").value); if(res[0]) showPlace(res[0]); $("sugg").innerHTML = ""; }
+  if(e.key === "Escape") $("sugg").innerHTML = "";
+});
+$("clearBtn").onclick = () => { $("search").value = ""; $("sugg").innerHTML = ""; layers.pins.clearLayers(); showHome(); };
+$("dirBtn").onclick = () => openDirections(null, S.place);
+async function geocode(q){ q = q.trim(); if(q.length < 3) return []; try { return await api(`/api/geocode?q=${encodeURIComponent(q)}`); } catch(e){ toast("Search isn't working right now"); return []; } }
+async function suggest(q){
+  const res = await geocode(q);
+  $("sugg").innerHTML = res.map((r,i) => `<button role="option" data-i="${i}">📍 <b>${esc(short(r.name))}</b> <span class="muted small">${esc(r.name.split(",").slice(1).join(","))}</span></button>`).join("");
+  $("sugg").querySelectorAll("button").forEach(b => b.onclick = () => { showPlace(res[+b.dataset.i]); $("sugg").innerHTML = ""; });
+}
+function fieldSearch(input, onPick){
+  let t;
+  input.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
+    input.parentElement.querySelector(".fsugg")?.remove();
+    const res = await geocode(input.value); if(!res.length) return;
+    const box = document.createElement("div"); box.className = "fsugg";
+    box.innerHTML = res.map((r,i) => `<button data-i="${i}">📍 ${esc(r.name)}</button>`).join("");
+    box.onclick = e => { const b = e.target.closest("button"); if(!b) return; onPick(res[+b.dataset.i]); box.remove(); };
+    input.parentElement.appendChild(box);
+  }, 250); });
+  input.addEventListener("blur", () => setTimeout(() => input.parentElement.querySelector(".fsugg")?.remove(), 200));
+}
+
+// ---------- quick chips
+function renderChips(){
+  const p = S.places, items = [];
+  for(const [n, ic] of [["Home","🏠"],["Work","💼"],["Going out","🌙"]])
+    items.push(p[n] ? `<button class="chip" data-go="${n}">${ic} ${n}</button>` : `<button class="chip" data-set="${n}">${ic} Set ${n}</button>`);
+  S.trips.forEach((t,i) => items.push(`<button class="chip" data-trip="${i}">★ ${esc(t.name)}</button>`));
+  items.push(`<button class="chip" data-apt="1">🔑 Find an apartment</button>`);
+  $("chips").innerHTML = items.join("");
+  $("chips").onclick = e => {
+    const b = e.target.closest("button"); if(!b) return; const d = b.dataset;
+    if(d.go) openDirections(S.places.Home && d.go !== "Home" ? S.places.Home : null, S.places[d.go], true);
+    else if(d.set){ toast(`Search for your ${d.set} address, then tap "Save as ${d.set}"`); $("search").focus(); }
+    else if(d.trip){ const t = S.trips[+d.trip]; openDirections(t.from, t.to, true); }
+    else if(d.apt) showApartments();
+  };
+}
+
+// ---------- views
+function setBody(html){ $("body").innerHTML = html; $("body").scrollTop = 0; }
+function showHome(){
+  S.view = "home";
+  setBody(`<h2>Where do you want to go?</h2>
+    <p class="muted">Type an address above, or tap anywhere on the map.</p>
+    <button class="btn block" id="hDir"><span class="ic">➜</span><span><b>Get directions</b><br><span class="muted small">Subway, bus, walking, Citi Bike or Uber — with prices</span></span></button>
+    <button class="btn block" id="hApt"><span class="ic">🔑</span><span><b>Find an apartment</b><br><span class="muted small">Compare commute, cost and safety for places you're considering</span></span></button>
+    <button class="btn block" id="hAcc"><span class="ic">♿</span><span><b>Accessibility</b><br><span class="muted small">${S.access.stepFree ? "Step-free routes are ON" : "Step-free routes, elevator status, bigger text"}</span></span></button>`);
+  $("hDir").onclick = () => openDirections();
+  $("hApt").onclick = showApartments;
+  $("hAcc").onclick = showAccess;
+}
+
+async function showPlace(p){
+  S.place = {name:p.name, lat:+p.lat, lon:+p.lon}; S.view = "place";
+  $("search").value = short(p.name);
+  layers.pins.clearLayers(); L.marker([p.lat, p.lon], {icon:pinIcon("📍", 36)}).addTo(layers.pins);
+  map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
+  setBody(`<button class="back" id="bk">← Back</button>
+    <h2>${esc(short(p.name))}</h2><p class="muted">${esc(p.name.split(",").slice(1).join(",").trim())}</p>
+    <div class="row" style="margin:10px 0"><button class="btn primary" id="pDir">➜ Directions</button><button class="btn" id="pSafe">🛡 Is it safe?</button></div>
+    <div id="pInfo" class="small muted">Checking nearby subway, Citi Bike and safety…</div>
+    <h3>Save this place</h3>
+    <div class="row"><button class="btn" data-save="Home">🏠 Home</button><button class="btn" data-save="Work">💼 Work</button><button class="btn" data-save="Going out">🌙 Going out</button></div>
+    <button class="btn block" id="pApt" style="margin-top:12px"><span class="ic">🔑</span><span>Add to my apartment list</span></button>`);
+  $("bk").onclick = showHome;
+  $("pDir").onclick = () => openDirections(null, S.place);
+  $("pSafe").onclick = () => showSafety(S.place);
+  $("pApt").onclick = () => { addApartment(S.place); showApartments(); };
+  $("body").querySelectorAll("[data-save]").forEach(b => b.onclick = () => {
+    S.places[b.dataset.save] = S.place; store.set("lane4.places", S.places); renderChips(); toast(`Saved as ${b.dataset.save}`); });
+  // nearby info
+  try {
+    const st = await loadStationsData();
+    const near = st.map(s => ({...s, d: L.latLng(p.lat, p.lon).distanceTo([s.lat, s.lon])})).sort((a,b) => a.d - b.d).slice(0, 3);
+    const safe = await api(`/api/safety/summary?lat=${p.lat}&lon=${p.lon}`).catch(() => null);
+    const sw = safetyWords(safe?.safety_score);
+    $("pInfo").innerHTML = `<p><span class="tag ${sw.c}">🛡 ${sw.t}</span></p>` + near.map(s => `<p>🚇 ${s.routes.map(r => bullet(r,"subway")).join("")} <b>${esc(s.name)}</b> · ${dist(s.d)} away<br>
+      ${accessTag(s)}</p>`).join("");
+  } catch { $("pInfo").textContent = ""; }
+}
+function accessTag(s){
+  if(s.ada === "0") return `<span class="tag t-bad">Stairs only</span>`;
+  if(s.elevator_out) return `<span class="tag t-warn">♿ Elevator out of service</span>`;
+  if(s.ada === "2") return `<span class="tag t-warn">♿ Partly accessible</span>`;
+  return `<span class="tag t-good">♿ Elevator working</span>`;
+}
+
+// ---------- accessibility settings
+function showAccess(){
+  S.view = "access";
+  setBody(`<button class="back" id="bk">← Back</button><h2>Accessibility</h2>
+    <div class="access">
+      <label class="switch"><input type="checkbox" id="aStep" ${S.access.stepFree?"checked":""}><span><b>I use a wheelchair, walker or stroller</b><br><span class="small muted">Only stations with working elevators, no Citi Bike, shorter walks</span></span></label>
+      <label class="switch"><input type="checkbox" id="aSlow" ${S.access.slow?"checked":""}><span><b>I walk slowly</b><br><span class="small muted">Plans more time for walking and fewer long walks</span></span></label>
+      <label class="switch"><input type="checkbox" id="aBig" ${document.documentElement.classList.contains("big")?"checked":""}><span><b>Bigger text</b></span></label>
+      <label class="switch"><input type="checkbox" id="aSpeak" ${S.access.speak?"checked":""}><span><b>Read directions out loud</b></span></label>
+    </div>
+    <p class="small muted">Elevator status comes live from the MTA. Bus fares are the same for everyone; seniors 65+ and riders with disabilities pay the reduced fare ($1.50) with a Reduced-Fare OMNY card.</p>
+    <button class="btn block" id="aMap"><span class="ic">🛗</span><span>Show stations with elevators on the map</span></button>`);
+  $("bk").onclick = () => S.route ? renderDirections() : showHome();
+  const save = () => { store.set("lane4.access", S.access); $("accessBtn").style.background = S.access.stepFree ? "#e8f0fe" : ""; };
+  $("aStep").onchange = e => { S.access.stepFree = e.target.checked; save(); if(e.target.checked){ $("lyrElev").checked = true; toggleLayers(); } };
+  $("aSlow").onchange = e => { S.access.slow = e.target.checked; save(); };
+  $("aBig").onchange = e => setBig(e.target.checked);
+  $("aSpeak").onchange = e => { S.access.speak = e.target.checked; save(); speak("Directions will be read out loud."); };
+  $("aMap").onclick = () => { $("lyrStations").checked = true; $("lyrElevOnly").checked = true; $("lyrElev").checked = true; toggleLayers(); toast("Showing stations with elevators. Red ring = elevator broken."); };
+}
+function setBig(on){ document.documentElement.classList.toggle("big", on); store.set("lane4.big", on); setTimeout(() => map.invalidateSize(), 50); }
+if(store.get("lane4.big", false)) setBig(true);
+$("textBtn").onclick = () => setBig(!document.documentElement.classList.contains("big"));
+$("accessBtn").onclick = showAccess;
+if(S.access.stepFree) $("accessBtn").style.background = "#e8f0fe";
+
+// ---------- directions
+function openDirections(from, to, go){
+  if(from) S.from = from;
+  if(to) S.to = to;
+  if(!S.from && S.me) S.from = {name:"My location", ...S.me};
+  if(!S.from && S.places.Home && S.to !== S.places.Home) S.from = S.places.Home;
+  S.view = "dir"; renderDirections();
+  if(go !== false && S.from && S.to) planTrip();
+}
+function renderDirections(){
+  const bm = S.plan?.by_mode || {};
+  const tabInfo = t => {
+    if(!S.plan) return "";
+    const k = t.key === "best" ? null : t.key;
+    if(!k){ const v = r => r.minutes + r.cost * 0.9; const r = [...S.plan.routes].sort((a,b) => v(a) - v(b))[0]; return r ? `${mins(r.minutes)}<br>${costRange(r)}` : "—"; }
+    const m = bm[k]; if(!m) return "—";
+    return `${mins(m.minutes)}<br>${m.fare_range ? `$${m.fare_range.low}–${m.fare_range.high}` : money(m.cost)}`;
+  };
+  setBody(`<button class="back" id="bk">← Back</button>
+    <div class="field"><label for="fFrom">From</label><input id="fFrom" value="${esc(S.from?.name || "")}" placeholder="Starting point"><button class="iconbtn" id="fMe" aria-label="Use my location" title="My location">◎</button></div>
+    <div class="field"><label for="fTo">To</label><input id="fTo" value="${esc(S.to?.name || "")}" placeholder="Where to?"><button class="iconbtn" id="fSwap" aria-label="Swap start and destination" title="Swap">⇅</button></div>
+    <div class="modes" role="tablist">${TABS.map(t => `<button class="mode ${S.tab === t.key ? "on" : ""}" role="tab" aria-selected="${S.tab === t.key}" data-t="${t.key}"><b>${t.key === "best" ? "⭐" : ICON[t.key]}</b><span>${t.label}</span><span>${tabInfo(t)}</span></button>`).join("")}</div>
+    <div class="row small">
+      <select id="fWhen" style="font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"><option value="now">Leave now</option><option value="at" ${S.when !== "now" ? "selected" : ""}>Leave at…</option></select>
+      <input id="fTime" type="datetime-local" style="font:inherit;padding:7px;border-radius:8px;border:1px solid var(--line);${S.when === "now" ? "display:none" : ""}" value="${S.when !== "now" ? S.when : ""}">
+      <label class="switch" style="padding:0"><input type="checkbox" id="fStep" ${S.access.stepFree ? "checked" : ""}> ♿ Step-free</label>
+    </div>
+    <div id="results">${S.plan ? "" : `<p class="muted">Choose where you're starting and going.</p>`}</div>`);
+  $("bk").onclick = () => S.place ? showPlace(S.place) : showHome();
+  fieldSearch($("fFrom"), p => { S.from = p; $("fFrom").value = p.name; planTrip(); });
+  fieldSearch($("fTo"), p => { S.to = p; $("fTo").value = p.name; planTrip(); });
+  $("fMe").onclick = () => locate(p => { S.from = {name:"My location", ...p}; $("fFrom").value = "My location"; planTrip(); });
+  $("fSwap").onclick = () => { [S.from, S.to] = [S.to, S.from]; renderDirections(); planTrip(); };
+  $("body").querySelectorAll("[data-t]").forEach(b => b.onclick = () => { S.tab = b.dataset.t; renderDirections(); showTab(); });
+  $("fWhen").onchange = e => { if(e.target.value === "now"){ S.when = "now"; planTrip(); } else { $("fTime").style.display = ""; const d = new Date(Date.now() - new Date().getTimezoneOffset()*6e4); $("fTime").value = d.toISOString().slice(0,16); S.when = $("fTime").value; } };
+  $("fTime").onchange = e => { S.when = e.target.value; planTrip(); };
+  $("fStep").onchange = e => { S.access.stepFree = e.target.checked; store.set("lane4.access", S.access); planTrip(); };
+  if(S.plan) showTab();
+}
+async function planTrip(){
+  if(!S.from || !S.to){ return; }
+  drawPins();
+  const res = $("results"); if(res) res.innerHTML = `<p class="muted">Finding the best ways to get there…</p>`;
+  try {
+    S.plan = await api("/api/commute/plan", {origin:S.from, destination:S.to, when:S.when, prefs:{...prefs(), modes:TABS[0].modes}});
+    S.route = null; renderDirections();
+  } catch(e){ if(res) res.innerHTML = `<p class="warnline">Couldn't plan this trip: ${esc(e.message)}</p>`; }
+}
+async function showTab(){
+  const res = $("results"); if(!res || !S.plan) return;
+  // "Best" balances time and money: each $1 counts like ~1 minute, so a $25 Uber
+  // has to save a lot of time to beat a $3 subway ride.
+  const value = r => r.minutes + r.cost * 0.9 + (S.access.stepFree && !(r.step_free_now ?? r.accessible) ? 60 : 0);
+  let routes = S.tab === "best" ? [...S.plan.routes].sort((a,b) => value(a) - value(b)) : S.plan.routes.filter(r => routeCategory(r) === S.tab);
+  if(!routes.length && S.tab !== "best"){
+    res.innerHTML = `<p class="muted">Checking ${TABS.find(t => t.key === S.tab).label}…</p>`;
+    try { const p = await api("/api/commute/plan", {origin:S.from, destination:S.to, when:S.when, prefs:prefs()}); routes = p.routes; } catch {}
+  }
+  const t = S.plan.time;
+  const noStepFree = S.access.stepFree && !routes.some(r => routeCategory(r) === "transit" && (r.step_free_now ?? r.accessible));
+  let note = "";
+  if(noStepFree){
+    const st = await loadStationsData().catch(() => []);
+    const near = st.filter(x => x.ada !== "0" && !x.elevator_out).map(x => ({...x, d:L.latLng(S.from.lat, S.from.lon).distanceTo([x.lat, x.lon])})).sort((a,b) => a.d - b.d)[0];
+    note = `<div class="elev t-warn">♿ No step-free subway trip from here right now.${near ? ` The closest station with a working elevator is <b>${esc(near.name)}</b> (${near.routes.join(", ")}), ${dist(near.d)} away.` : ""} An accessible bus or an Uber WAV may be easier.</div>`;
+  }
+  res.innerHTML = note + `<p class="small muted">${t.holiday ? `🎉 ${esc(t.holiday)} — ${esc(t.day_type)} schedule · ` : ""}Trains about every ${t.subway_headway_min} min right now</p>`
+    + (routes.length ? routes.map((r,i) => routeCard(r,i)).join("") : `<p class="muted">${S.tab === "walk" ? "Too far to walk comfortably." : "No good option this way."}</p>`)
+    + `<div class="row" style="margin-top:10px"><button class="btn" id="todBtn">🕒 Other times of day</button><button class="btn" id="dayBtn">📅 Anything happening that day?</button></div><div id="extra"></div>`;
+  S.shown = routes;
+  res.querySelectorAll(".card").forEach(c => { c.onclick = () => selectRoute(routes[+c.dataset.i]); c.onkeydown = e => { if(e.key === "Enter") c.click(); }; });
+  $("todBtn").onclick = timesOfDay; $("dayBtn").onclick = dayCheck;
+  if(routes[0]) selectRoute(routes[0], true);
+  else { S.route = null; layers.route.clearLayers(); layers.stops.clearLayers(); }
+}
+function routeCard(r, i){
+  const stepFree = r.step_free_now ?? r.accessible;
+  return `<div class="card ${S.route && S.route.id === r.id ? "on" : ""}" data-i="${i}" tabindex="0">
+    <div class="row" style="justify-content:space-between"><span class="bigt">${mins(r.minutes)}</span><span class="price">${costRange(r)}</span></div>
+    <div style="margin:4px 0">${r.legs.filter(l => l.mode !== "walk").map(l => `${ICON[l.mode]} ${lineB(l)}`).join(" › ") || "🚶 Walk"}</div>
+    <div class="small muted">Leave ${fmtT(r.depart)} · Arrive ${fmtT(r.arrive)} · ${dist(r.walk_m)} walking</div>
+    <div>${r.live ? `<span class="tag t-good">Live times</span>` : ""}${S.access.stepFree ? (stepFree ? `<span class="tag t-good">♿ Step-free</span>` : `<span class="tag t-bad">♿ Not step-free</span>`) : ""}${r.warnings.length ? `<span class="tag t-warn">⚠ ${r.warnings.length} service alert${r.warnings.length > 1 ? "s" : ""}</span>` : ""}</div>
+  </div>`;
+}
+
+// plain-language step text
+function stepText(l, i, legs){
+  const to = l.to.name, from = l.from.name, last = i === legs.length - 1;
+  switch(l.mode){
+    case "walk": return l.transfer ? `Change trains at ${short(from)}` : `Walk to ${last ? "your destination" : short(to)}`;
+    case "subway": return `Take the ${lineWords(l)} train${l.alt_lines?.length ? " (any of these)" : ""} to ${short(to)}`;
+    case "bus": return `Take the ${l.line} bus to ${short(to)}`;
+    case "citibike": return `Take a Citi Bike from ${short(from)} to ${short(to)}`;
+    case "uber": return `Ride an Uber to ${last ? "your destination" : short(to)}`;
+  }
+  return l.mode;
+}
+function stepMeta(l){
+  const bits = [mins(l.minutes)];
+  if(l.mode === "subway" || l.mode === "bus"){
+    if(l.wait_min != null) bits.push(l.live ? `next one in ${Math.max(0, Math.round(l.wait_min))} min (live)` : `about ${Math.round(l.wait_min)} min wait`);
+    if(l.ride_min) bits.push(`${Math.round(l.ride_min)} min ride`);
+  }
+  if(l.mode === "walk" && l.distance_m) bits.push(dist(l.distance_m));
+  if(l.mode === "citibike" && l.dock_info) bits.push(`${l.dock_info.bikes} bikes here now · ${l.dock_info.docks_at_end} open docks at the end`);
+  return bits.join(" · ");
+}
+function legCosts(legs){
+  let paid = false;
+  return legs.map(l => {
+    if(l.mode === "subway" || l.mode === "bus"){ const c = paid ? "Free transfer" : `$${l.cost.toFixed(2)}`; paid = true; return c; }
+    if(l.mode === "uber") return `$${l.fare_range.low}–${l.fare_range.high}`;
+    if(l.mode === "citibike") return `$${l.cost.toFixed(2)}`;
+    return "Free";
+  });
+}
+function elevBox(a){
+  if(!a) return "";
+  const cls = a.step_free_now ? "t-good" : a.ada === "0" ? "t-bad" : "t-warn";
+  let h = `<div class="elev ${cls}"><b>${a.step_free_now ? "♿ " : "⚠ "}${esc(short(a.station))}: ${esc(a.summary)}</b>`;
+  if(a.elevators?.length) h += `<br>` + a.elevators.map(e => `${e.working ? "✅" : "❌"} ${esc(e.serving || e.id)}${e.working ? "" : ` — out${e.back ? ", back " + esc(e.back) : ""}${e.alternative ? `<br>&nbsp;&nbsp;↳ MTA suggests: ${esc(e.alternative)}` : ""}`}`).join("<br>");
+  return h + `</div>`;
+}
+const showAcc = a => !!a && (S.access.stepFree || !a.all_working);
+function selectRoute(r, quiet){
+  S.route = r;
+  drawRoute(r);
+  const box = document.getElementById("routeSteps") || (() => { const d = document.createElement("div"); d.id = "routeSteps"; $("results").insertBefore(d, $("todBtn").parentElement); return d; })();
+  const costs = legCosts(r.legs);
+  box.innerHTML = `<h3>Step by step <span class="small muted">— tap "Change" on any step to do it differently</span></h3>
+    <div class="total"><div class="row" style="justify-content:space-between"><span><b>${mins(r.minutes)}</b> · arrive ${fmtT(r.arrive)}</span><span class="price">${costRange(r)}</span></div>
+      <div class="small muted">${r.legs.map((l,i) => `${ICON[l.mode]} ${costs[i]}`).join(" + ")}</div></div>
+    <ol class="steps">${r.legs.map((l,i) => {
+      const stopA = r.stops[i], stopB = r.stops[i+1];
+      return `<li class="step"><div class="ic">${ICON[l.mode]}</div><div>
+        <div class="what">${l.mode === "subway" || l.mode === "bus" ? lineB(l) + " " : ""}${esc(stepText(l, i, r.legs))}</div>
+        <div class="meta">${esc(stepMeta(l))} · <span class="cost">${costs[i]}</span></div>
+        ${l.mode === "subway" && showAcc(stopA.access) ? elevBox(stopA.access) : ""}
+        ${l.mode === "subway" && showAcc(stopB.access) ? elevBox(stopB.access) : ""}
+        ${l.mode === "uber" ? `<div style="margin-top:6px"><a class="btn primary" style="display:inline-block;text-decoration:none" href="${esc(l.uber_url)}" target="_blank" rel="noopener">Open Uber</a>${S.access.stepFree ? `<div class="small muted">Choose "WAV" in the Uber app for a wheelchair-accessible car.</div>` : ""}</div>` : ""}
+        ${l.warnings.map(w => `<div class="warnline">⚠ ${esc(w)}</div>`).join("")}
+        ${!l.transfer ? `<button class="changebtn" data-ch="${i}">Change this step</button><div data-chbox="${i}"></div>` : ""}
+      </div></li>`; }).join("")}
+      <li class="step"><div class="ic">🏁</div><div class="what">Arrive at ${esc(short(r.legs[r.legs.length-1].to.name))} · ${fmtT(r.arrive)}</div></li></ol>
+    <div class="total" id="uberNow"><b>🚕 Uber from where you are right now</b><br><span class="small muted">Price updates as you move.</span><br><button class="btn" id="uberNowBtn" style="margin-top:6px">Show Uber price from my location</button></div>
+    <div class="row"><button class="btn" id="saveTrip">☆ Save this trip</button><button class="btn" id="readBtn">🔊 Read aloud</button></div>`;
+  box.querySelectorAll("[data-ch]").forEach(b => b.onclick = () => openChooser(+b.dataset.ch));
+  $("saveTrip").onclick = () => { S.trips.push({name:`${short(S.from.name)} → ${short(S.to.name)}`, from:S.from, to:S.to}); store.set("lane4.routes", S.trips); renderChips(); toast("Trip saved — it's in the buttons at the top"); };
+  $("readBtn").onclick = () => { const was = S.access.speak; S.access.speak = true; speak(r.legs.map((l,i) => stepText(l, i, r.legs) + ", " + mins(l.minutes)).join(". ")); S.access.speak = was; };
+  $("uberNowBtn").onclick = startUberNow;
+  if(S.uberNow) updateUberNow();
+  document.querySelectorAll("#results .card").forEach(c => c.classList.toggle("on", S.shown?.[+c.dataset.i]?.id === r.id));
+  if(!quiet) speak(r.legs.map((l,i) => stepText(l, i, r.legs)).join(". "));
+}
+
+// change a step: shows every way with its price from THAT stop
+async function openChooser(i){
+  const box = document.querySelector(`[data-chbox="${i}"]`);
+  if(box.innerHTML){ box.innerHTML = ""; return; }
+  const r = S.route, stop = r.stops[i], cur = r.legs[i].mode;
+  const opts = [
+    {m:"walk", t:"Walk instead", p:"Free"},
+    {m:"subway", t:"Take the subway", p:"$3.00 (free transfer within 2 hrs)"},
+    {m:"bus", t:"Take a bus", p:"$3.00 (free transfer within 2 hrs)"},
+    {m:"citibike", t:"Take a Citi Bike", p:"$4.99 for 30 min", off:S.access.stepFree},
+    {m:"uber", t:"Get an Uber from here", p:"checking price…"},
+  ];
+  box.innerHTML = `<div class="chooser"><div class="small muted" style="padding:4px 8px">From <b>${esc(short(stop.name))}</b>, I'd rather:</div>` +
+    opts.map(o => `<button data-m="${o.m}" ${o.m === cur && o.m !== "walk" || o.off ? "disabled" : ""}><span>${ICON[o.m]} ${o.t}</span><span class="small muted" data-p="${o.m}">${o.p}</span></button>`).join("") + `</div>`;
+  box.querySelectorAll("[data-m]").forEach(b => b.onclick = () => rerouteFrom(i, b.dataset.m));
+  try {
+    const dest = r.legs[r.legs.length-1].to;
+    const q = await api(`/api/commute/uber-quote?lat=${stop.lat}&lon=${stop.lon}&to_lat=${dest.lat}&to_lon=${dest.lon}&when=${encodeURIComponent(stop.time)}&name=${encodeURIComponent(stop.name)}&to_name=${encodeURIComponent(dest.name)}`);
+    box.querySelector('[data-p="uber"]').textContent = `about $${q.fare_range.low}–${q.fare_range.high} · ${mins(q.minutes)}`;
+  } catch { box.querySelector('[data-p="uber"]').textContent = "price unavailable"; }
+}
+async function rerouteFrom(i, mode){
+  toast(`Updating your route…`);
+  try {
+    const res = await api("/api/commute/reroute", {route:S.route, stop_index:i, mode, prefs:prefs()});
+    if(res.error){ toast(res.error); return; }
+    S.plan.routes.unshift(res.route);
+    selectRoute(res.route);
+    toast(`Updated — new total ${costRange(res.route)}, ${mins(res.route.minutes)}`);
+  } catch(e){ toast("Couldn't change the route: " + e.message); }
+}
+
+// live Uber price from the user's current position
+function startUberNow(){
+  if(!navigator.geolocation) return toast("Your device can't share its location");
+  $("uberNowBtn").textContent = "Finding you…";
+  if(S.meWatch == null) S.meWatch = navigator.geolocation.watchPosition(pos => {
+    const p = {lat:pos.coords.latitude, lon:pos.coords.longitude};
+    const moved = !S.uberNow || L.latLng(p.lat, p.lon).distanceTo([S.uberNow.lat, S.uberNow.lon]) > 150;
+    S.me = p; drawMe();
+    if(moved){ S.uberNow = p; updateUberNow(); }
+  }, () => { toast("Location permission was not given"); $("uberNowBtn").textContent = "Show Uber price from my location"; }, {enableHighAccuracy:true});
+}
+async function updateUberNow(){
+  const el = $("uberNow"); if(!el || !S.uberNow || !S.route) return;
+  const dest = S.route.legs[S.route.legs.length-1].to;
+  try {
+    const q = await api(`/api/commute/uber-quote?lat=${S.uberNow.lat}&lon=${S.uberNow.lon}&to_lat=${dest.lat}&to_lon=${dest.lon}&name=My%20location&to_name=${encodeURIComponent(dest.name)}`);
+    el.innerHTML = `<b>🚕 Uber from where you are now</b><div class="row" style="justify-content:space-between;margin-top:4px"><span>${mins(q.minutes)} to ${esc(short(dest.name))}</span><span class="price">$${q.fare_range.low}–${q.fare_range.high}</span></div>
+      <span class="small muted">Updates when you move. Estimate — Uber shows the exact price.</span><br><a class="btn primary" style="display:inline-block;text-decoration:none;margin-top:6px" href="${esc(q.uber_url)}" target="_blank" rel="noopener">Open Uber</a>`;
+  } catch { el.innerHTML = `<b>🚕 Uber</b><br><span class="muted small">Price unavailable right now.</span>`; }
+}
+
+// ---------- draw route
+function legColor(l){ return l.mode === "subway" ? (LINE_COLORS[l.line] || "#555") : {walk:"#5f6368",citibike:"#0f9d58",bus:"#0039a6",uber:"#202124"}[l.mode]; }
+function drawPins(){
+  layers.pins.clearLayers();
+  if(S.from) L.marker([S.from.lat, S.from.lon], {icon:pinIcon("🟢", 22)}).bindTooltip("Start").addTo(layers.pins);
+  if(S.to) L.marker([S.to.lat, S.to.lon], {icon:pinIcon("📍", 36)}).bindTooltip("Destination").addTo(layers.pins);
+}
+function drawRoute(r){
+  layers.route.clearLayers(); layers.stops.clearLayers(); S.stopMarkers = [];
+  const all = [];
+  r.legs.forEach(l => {
+    L.polyline(l.geometry, {color:"#fff", weight:l.mode === "walk" ? 7 : 10, opacity:.9}).addTo(layers.route);
+    L.polyline(l.geometry, {color:legColor(l), weight:l.mode === "walk" ? 4 : 7, dashArray:l.mode === "walk" ? "1 9" : l.mode === "uber" ? "10 8" : null, lineCap:"round"}).addTo(layers.route);
+    all.push(...l.geometry);
+  });
+  r.stops.forEach((s,i) => {
+    if(i === 0 || i === r.stops.length - 1) return;
+    const bad = s.access && !s.access.step_free_now && S.access.stepFree;
+    const m = L.circleMarker([s.lat, s.lon], {radius:8, color:bad ? "#c5221f" : "#202124", weight:3, fillColor:"#fff", fillOpacity:1}).addTo(layers.stops);
+    m.bindTooltip(short(s.name)); m.on("click", () => { const btn = document.querySelector(`[data-ch="${i}"]`); btn?.scrollIntoView({behavior:"smooth", block:"center"}); btn?.click(); });
+    S.stopMarkers[i] = m;
+  });
+  drawPins();
+  if(all.length) map.fitBounds(all, {paddingTopLeft:[window.innerWidth > 700 ? 470 : 20, 40], paddingBottomRight:[70, 40]});
+}
+
+// ---------- times of day + day check
+async function timesOfDay(){
+  const x = $("extra"); x.innerHTML = `<p class="muted">Checking different times…</p>`;
+  const date = S.when !== "now" ? S.when.slice(0,10) : null;
+  try {
+    const t = await api("/api/commute/time-of-day", {origin:S.from, destination:S.to, date, prefs:{...prefs(), modes:TABS[0].modes}});
+    const max = Math.max(...t.rows.map(r => r.best || 0), 1);
+    const nice = h => { const [a,b] = h.split(":").map(Number); return new Date(2000,0,1,a,b).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}); };
+    x.innerHTML = `<h3>How long it takes at different times${t.time.holiday ? ` — ${esc(t.time.holiday)}` : ""}</h3>` + t.rows.map(r => `
+      <div style="margin:8px 0"><div class="row" style="justify-content:space-between"><b>${nice(r.time)}</b><span>${r.best ? mins(r.best) : "—"}</span></div>
+      <div class="bar" style="width:${(r.best||0)/max*100}%"></div>
+      <div class="small muted">${Object.entries(r.by_mode).map(([k,v]) => `${ICON[k] || "🚇"} ${v} min`).join(" · ")}</div></div>`).join("");
+  } catch(e){ x.innerHTML = `<p class="warnline">${esc(e.message)}</p>`; }
+}
+async function dayCheck(){
+  const x = $("extra"); x.innerHTML = `<p class="muted">Looking for events, holidays and subway work…</p>`;
+  const p = S.to; const date = (S.when !== "now" ? S.when : new Date(Date.now() - new Date().getTimezoneOffset()*6e4).toISOString()).slice(0,10);
+  const lines = S.route ? [...new Set(S.route.legs.flatMap(l => [l.line, ...(l.alt_lines||[])]).filter(Boolean))].join(",") : "";
+  try {
+    const c = await api(`/api/commute/day-context?date=${date}&lat=${p.lat}&lon=${p.lon}${lines ? "&routes=" + lines : ""}`);
+    const lvl = c.impact.startsWith("High") ? "t-bad" : c.impact.startsWith("Medium") ? "t-warn" : "t-good";
+    let h = `<h3>${new Date(date + "T12:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"})} near ${esc(c.place.neighborhood || c.place.borough || "your destination")}</h3>
+      <p><span class="tag ${lvl}">Expect: ${esc(c.impact)}</span>${c.time.holiday ? `<span class="tag t-info">🎉 ${esc(c.time.holiday)}</span>` : ""}</p>`;
+    if(c.planned_work.length) h += `<details open><summary>🚧 Subway & bus work on your lines (${c.planned_work.length})</summary>${c.planned_work.slice(0,6).map(a => `<p class="small">${a.routes.slice(0,5).map(x => bullet(x,"subway")).join("")} ${esc(a.header)}</p>`).join("")}</details>`;
+    if(c.permitted_events.length) h += `<details open><summary>🎉 Street events & closures (${c.permitted_events.length})</summary>${c.permitted_events.slice(0,8).map(e => `<p class="small"><b>${esc(e.name)}</b><br>${esc(e.location)} · ${fmtT(e.start)}–${fmtT(e.end)}</p>`).join("")}</details>`;
+    if(c.events_news.answer) h += `<p class="small">${esc(c.events_news.answer)}</p>`;
+    const news = [...(c.events_news.results||[]), ...(c.transit_news.results||[])];
+    if(news.length) h += `<details><summary>📰 In the news</summary>${news.map(n => `<p class="small"><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a></p>`).join("")}</details>`;
+    x.innerHTML = h;
+  } catch(e){ x.innerHTML = `<p class="warnline">${esc(e.message)}</p>`; }
+}
+
+// ---------- safety
+async function showSafety(p){
+  S.view = "safety";
+  setBody(`<button class="back" id="bk">← Back</button><h2>Is it safe near ${esc(short(p.name))}?</h2><p class="muted">Looking at police reports…</p>`);
+  $("bk").onclick = () => showPlace(p);
+  try {
+    const x = await api(`/api/safety?lat=${p.lat}&lon=${p.lon}&radius_m=400`);
+    const sw = safetyWords(x.safety_score), pw = x.label_vs_precinct;
+    const fmtD = d => new Date(d + "T12:00").toLocaleDateString([], {month:"short", year:"numeric"});
+    setBody(`<button class="back" id="bk">← Back</button><h2>Is it safe near ${esc(short(p.name))}?</h2>
+      <p style="font-size:1.2rem"><span class="tag ${sw.c}" style="font-size:1rem">${sw.t}</span></p>
+      <p>Within a 5-minute walk (¼ mile), police recorded <b>${x.near.violent} violent</b> and <b>${x.near.total} total</b> reports from ${fmtD(x.window.start)} to ${fmtD(x.window.end)}.</p>
+      ${x.precinct ? `<p>Compared with the rest of its police precinct (${x.precinct.precinct}): <b>${esc(pw.toLowerCase())}</b>.</p>` : ""}
+      ${x.near.night_share != null ? `<p>${x.near.night_share > .45 ? "🌙 Most reports happen at night (8 pm – 6 am)." : "☀️ Reports are spread through the day."}</p>` : ""}
+      ${x.near.top_offenses.length ? `<details><summary>Most common reports</summary>${x.near.top_offenses.map(([o,n]) => `<p class="small">${esc(o.toLowerCase())} — ${n}</p>`).join("")}</details>` : ""}
+      <p class="small muted">${esc(x.note)}</p>
+      <button class="btn" id="newsBtn">📰 Recent news for this area</button><div id="newsOut"></div>`);
+    $("bk").onclick = () => showPlace(p);
+    $("newsBtn").onclick = async () => { $("newsOut").innerHTML = `<p class="muted">Searching…</p>`;
+      const n = await api(`/api/safety/news?place=${encodeURIComponent(p.name.split(",").slice(0,2).join(","))}`).catch(() => ({results:[]}));
+      $("newsOut").innerHTML = (n.results || []).map(r => `<p class="small"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></p>`).join("") || `<p class="muted">No recent news found.</p>`; };
+    layers.crime.clearLayers();
+    L.circle([p.lat, p.lon], {radius:400, color:"#c5221f", weight:2, fillOpacity:.05}).addTo(layers.crime);
+    (x.incidents || []).forEach(i => L.circleMarker([i.lat, i.lon], {radius:4, weight:0, fillColor:i.violent ? "#c5221f" : "#f29900", fillOpacity:.75}).bindTooltip(`${esc(i.offense.toLowerCase())} · ${esc(i.date)}`).addTo(layers.crime));
+    $("lyrCrime").checked = true; toggleLayers();
+  } catch(e){ setBody(`<button class="back" id="bk">← Back</button><p class="warnline">Couldn't load crime data: ${esc(e.message)}</p>`); $("bk").onclick = () => showPlace(p); }
+}
+
+// ---------- apartments
+function addApartment(p){
+  if(S.apartments.some(a => Math.abs(a.lat - p.lat) < 1e-5 && Math.abs(a.lon - p.lon) < 1e-5)) return;
+  S.apartments.push({name:p.name, lat:+p.lat, lon:+p.lon}); store.set("lane4.apartments", S.apartments);
+}
+async function showApartments(){
+  S.view = "apts";
+  const anchors = Object.keys(S.places);
+  setBody(`<button class="back" id="bk">← Back</button><h2>Find an apartment</h2>
+    <p class="muted">Add places you're considering. We'll show the trip, the cost and how safe the area is.</p>
+    <h3>Where do you need to get to most?</h3>
+    <div class="row">${anchors.length ? anchors.map(n => `<button class="chip ${n === S.anchor ? "on" : ""}" data-a="${esc(n)}">${n === "Work" ? "💼" : n === "Home" ? "🏠" : "🌙"} ${esc(n)}</button>`).join("") : `<span class="small muted">Search your workplace above and tap "Save as Work".</span>`}</div>
+    <h3>Apartments</h3>
+    <div class="field"><input id="aptIn" placeholder="Type an apartment address"></div>
+    <button class="btn" id="aptPin">📍 Or tap the map to add one</button>
+    <div id="aptList"></div>`);
+  $("bk").onclick = showHome;
+  fieldSearch($("aptIn"), p => { addApartment(p); showApartments(); });
+  $("aptPin").onclick = () => { S.pick = "apartment"; toast("Tap the map where the apartment is", 6000); };
+  $("body").querySelectorAll("[data-a]").forEach(b => b.onclick = () => { S.anchor = b.dataset.a; store.set("lane4.anchor", S.anchor); showApartments(); });
+  layers.apts.clearLayers();
+  S.apartments.forEach(a => L.marker([a.lat, a.lon], {icon:pinIcon("🏠", 30)}).bindTooltip(short(a.name)).addTo(layers.apts));
+  renderAptList();
+  const anchor = S.places[S.anchor];
+  await Promise.all(S.apartments.map(async a => {
+    try {
+      [a.commute, a.safety] = await Promise.all([
+        anchor ? api("/api/commute/summary", {origin:a, destination:anchor, when:"now", prefs:prefs()}) : null,
+        api(`/api/safety/summary?lat=${a.lat}&lon=${a.lon}`)]);
+    } catch(e){ a.error = e.message; }
+    if(S.view === "apts") renderAptList();
+  }));
+}
+function renderAptList(){
+  const el = $("aptList"); if(!el) return;
+  const list = [...S.apartments].sort((x,y) => (x.commute?.best_minutes ?? 999) - (y.commute?.best_minutes ?? 999));
+  el.innerHTML = list.map(a => { const i = S.apartments.indexOf(a), c = a.commute, sw = safetyWords(a.safety?.safety_score); return `
+    <div class="card" style="cursor:default">
+      <div class="row" style="justify-content:space-between"><b>🏠 ${esc(short(a.name))}</b><button class="iconbtn" data-del="${i}" aria-label="Remove">✕</button></div>
+      <p>${c ? (c.best_minutes ? `⏱ <b>${mins(c.best_minutes)}</b> to ${esc(S.anchor)} · <b>${money(c.best_cost || 0)}</b> each way` : "No route found") : S.places[S.anchor] ? "⏱ Checking commute…" : ""}</p>
+      ${c?.best_cost ? `<p class="small muted">About $${Math.round(c.best_cost * 2 * 22)} a month for weekday round trips${c.best_cost === 3 ? " (OMNY caps it at $35/week)" : ""}</p>` : ""}
+      <p><span class="tag ${sw.c}">🛡 ${a.safety ? sw.t : "Checking safety…"}</span>${S.access.stepFree && c ? (c.accessible_route ? `<span class="tag t-good">♿ Step-free trip</span>` : `<span class="tag t-bad">♿ No step-free trip</span>`) : ""}</p>
+      ${c ? `<p class="small">${c.lines_nearby.map(r => bullet(r,"subway")).join("")} ${c.nearest_station ? `${esc(c.nearest_station)} · ${dist(c.nearest_station_m)}` : ""}<br>🚲 ${c.citibike_docks_500m} Citi Bike docks nearby</p>` : ""}
+      <div class="row"><button class="btn" data-go="${i}">➜ Route</button><button class="btn" data-safe="${i}">🛡 Safety</button>${S.places["Going out"] ? `<button class="btn" data-out="${i}">🌙 Night out</button>` : ""}</div>
+    </div>`; }).join("") || `<p class="muted small">No apartments yet.</p>`;
+  el.onclick = e => {
+    const b = e.target.closest("button"); if(!b) return; const d = b.dataset;
+    if(d.del){ S.apartments.splice(+d.del, 1); store.set("lane4.apartments", S.apartments); showApartments(); }
+    else if(d.go) openDirections(S.apartments[+d.go], S.places[S.anchor]);
+    else if(d.safe) showSafety(S.apartments[+d.safe]);
+    else if(d.out){ const t = new Date(); t.setHours(21,0,0,0); S.when = new Date(t - t.getTimezoneOffset()*6e4).toISOString().slice(0,16); openDirections(S.apartments[+d.out], S.places["Going out"]); }
+  };
+}
+
+// ---------- map click: drop a pin like Google Maps
+map.on("click", async e => {
+  const p = {lat:e.latlng.lat, lon:e.latlng.lng};
+  let name = null; try { name = (await api(`/api/reverse?lat=${p.lat}&lon=${p.lon}`)).name; } catch {}
+  p.name = name || "Dropped pin";
+  if(S.pick === "apartment"){ S.pick = null; addApartment(p); showApartments(); return; }
+  showPlace(p);
+});
+
+// ---------- my location
+function locate(cb){
+  if(!navigator.geolocation) return toast("Your device can't share its location");
+  navigator.geolocation.getCurrentPosition(pos => { S.me = {lat:pos.coords.latitude, lon:pos.coords.longitude}; drawMe(); cb && cb(S.me); },
+    () => toast("Location permission was not given"));
+}
+function drawMe(){ layers.me.clearLayers(); if(S.me) L.circleMarker([S.me.lat, S.me.lon], {radius:9, color:"#fff", weight:3, fillColor:"#1a73e8", fillOpacity:1}).addTo(layers.me); }
+$("meBtn").onclick = () => locate(p => map.setView([p.lat, p.lon], 16));
+
+// ---------- layers
+$("layerBtn").onclick = () => { const m = $("layerMenu"); m.style.display = m.style.display === "block" ? "none" : "block"; };
+async function loadStationsData(){ if(!S.stations) S.stations = await api("/api/commute/stations"); return S.stations; }
+async function drawStations(){
+  layers.stations.clearLayers();
+  let st; try { st = await loadStationsData(); } catch(e){ return toast("Subway stations unavailable"); }
+  const elevOnly = $("lyrElevOnly").checked;
+  st.forEach(s => {
+    if(elevOnly && s.ada === "0") return;
+    const ring = s.elevator_out ? "#c5221f" : s.ada !== "0" ? "#1a73e8" : "#fff";
+    const m = L.circleMarker([s.lat, s.lon], {radius:elevOnly ? 7 : 5, color:ring, weight:s.ada !== "0" || s.elevator_out ? 3 : 1.5, fillColor:LINE_COLORS[s.routes[0]] || "#888", fillOpacity:1});
+    m.bindTooltip(`${s.name} ${s.ada !== "0" ? "♿" : ""}`);
+    m.on("click", ev => { L.DomEvent.stopPropagation(ev); stationPopup(s); });
+    m.addTo(layers.stations);
+  });
+}
+async function stationPopup(s){
+  const div = document.createElement("div");
+  div.innerHTML = `<b>${esc(s.name)}</b><br>${s.routes.map(r => bullet(r,"subway")).join("")}<div data-acc style="margin-top:6px">${accessTag(s)}</div>
+    <div class="row" style="margin-top:8px"><button class="btn" data-t="from">Start here</button><button class="btn primary" data-t="to">Go here</button></div>
+    <div data-arr class="small" style="margin-top:8px">Loading next trains…</div>`;
+  div.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { map.closePopup(); b.dataset.t === "from" ? openDirections(s, null) : openDirections(null, s); });
+  L.popup().setLatLng([s.lat, s.lon]).setContent(div).openOn(map);
+  api(`/api/commute/station-access?stop_id=${s.id}`).then(a => div.querySelector("[data-acc]").innerHTML = elevBox(a)).catch(() => {});
+  try {
+    const a = await api(`/api/commute/arrivals?stop_id=${s.id}`);
+    div.querySelector("[data-arr]").innerHTML = a.length ? "<b>Next trains</b><br>" + a.slice(0,6).map(x => `${bullet(x.route,"subway")} ${esc(x.direction === "N" ? (s.north_label || "Uptown") : (s.south_label || "Downtown"))} — <b>${Math.max(0,Math.round(x.minutes))} min</b>`).join("<br>") : "No live train times right now";
+  } catch { div.querySelector("[data-arr]").textContent = "Live times unavailable"; }
+}
+let elevLoaded = false;
+async function loadElev(){
+  if(elevLoaded) return; elevLoaded = true;
+  try { (await api("/api/commute/elevators")).filter(o => o.type === "EL").forEach(o =>
+      L.marker([o.lat, o.lon], {icon:pinIcon("⚠️", 24)}).bindPopup(`<b>${esc(o.station)}</b><br>❌ Elevator out of service<br><span class="small">${esc(o.serving)}<br>Reason: ${esc(o.reason)}<br>Expected back: ${esc(o.back)}</span>`).addTo(layers.elev));
+  } catch { elevLoaded = false; toast("Elevator status unavailable"); }
+}
+let citiT;
+async function loadCiti(){
+  if(!map.hasLayer(layers.citi)) return;
+  if(map.getZoom() < 14){ layers.citi.clearLayers(); return; }
+  const b = map.getBounds();
+  try { const st = await api(`/api/commute/citibike?south=${b.getSouth()}&north=${b.getNorth()}&west=${b.getWest()}&east=${b.getEast()}`);
+    layers.citi.clearLayers();
+    st.forEach(s => L.circleMarker([s.lat, s.lon], {radius:6, color:"#fff", weight:1.5, fillColor:!s.renting || !s.bikes ? "#c5221f" : s.bikes < 3 ? "#f29900" : "#0f9d58", fillOpacity:1})
+      .bindPopup(`<b>${esc(s.name)}</b><br>🚲 ${s.bikes - s.ebikes} regular bikes<br>⚡ ${s.ebikes} e-bikes<br>🅿 ${s.docks} open docks<br><span class="small">$4.99 for 30 min · e-bikes +$0.41/min</span>`).addTo(layers.citi));
+  } catch { toast("Citi Bike unavailable"); }
+}
+map.on("moveend", () => { clearTimeout(citiT); citiT = setTimeout(loadCiti, 300); });
+function toggleLayers(){
+  if($("lyrStations").checked){ layers.stations.addTo(map); drawStations(); } else map.removeLayer(layers.stations);
+  if($("lyrElev").checked){ layers.elev.addTo(map); loadElev(); } else map.removeLayer(layers.elev);
+  if($("lyrCiti").checked){ layers.citi.addTo(map); if(map.getZoom() < 14) toast("Zoom in to see Citi Bike docks"); loadCiti(); } else map.removeLayer(layers.citi);
+  if($("lyrCrime").checked) layers.crime.addTo(map); else map.removeLayer(layers.crime);
+}
+["lyrStations","lyrElevOnly","lyrElev","lyrCiti","lyrCrime"].forEach(id => $(id).onchange = toggleLayers);
+
+// ---------- hooks for other lanes
+window.CommuteLane = {
+  addApartments(list){ list.forEach(addApartment); showApartments(); },
+  plan(from, to, when){ if(when) S.when = when.slice(0,16); openDirections(from, to); },
+  get route(){ return S.route; },
+};
+
+// ---------- start
+renderChips(); showHome(); toggleLayers();
+})();
+</script>
+</body>
+</html>

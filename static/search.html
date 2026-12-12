@@ -63,7 +63,7 @@
 const PRI = [["maintenance","Maintenance"],["crime","Safety"],["commute","Commute"],["rent","Rent"],["accessibility","Accessibility"]];
 sliders.innerHTML = PRI.map(([k,l]) => `<label>${l}: <b id="v-${k}">3</b><input type="range" min="0" max="5" value="3" id="p-${k}" oninput="document.getElementById('v-${k}').textContent=this.value"></label>`).join('');
 const map = L.map('map').setView([40.73,-73.95], 11);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {attribution:'&copy; OpenStreetMap &copy; CARTO', maxZoom:20}).addTo(map);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {attribution:'Tiles &copy; Esri, &copy; OpenStreetMap', maxZoom:16}).addTo(map);
 let layer = L.layerGroup().addTo(map);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const col = s => s == null ? '#9ca3af' : s >= 70 ? '#16a34a' : s >= 45 ? '#d97706' : '#dc2626';
@@ -81,7 +81,7 @@ function render(list) {
   window._list = list;
 }
 window.deep = i => { const l = window._list[i]; const q = new URLSearchParams({address: l.place ? l.place.label : l.address, listing_url: l.url || ''});
-  window.open('/?' + q, '_blank'); };
+  window.open('/check?' + q, '_blank'); };
 
 f.onsubmit = async e => {
   e.preventDefault(); go.disabled = true; layer.clearLayers(); results.innerHTML = ''; hoodlist.innerHTML = '';

@@ -66,8 +66,7 @@
 </main>
 <script>
 const map = L.map('map').setView([40.73, -73.97], 12);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-  { attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 20 }).addTo(map);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {attribution:'Tiles &copy; Esri, &copy; OpenStreetMap', maxZoom:16}).addTo(map);
 let layer = L.layerGroup().addTo(map);
 const COLORS = { crime: '#dc2626', '311': '#d97706' };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

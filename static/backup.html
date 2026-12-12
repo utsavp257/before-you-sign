@@ -73,6 +73,11 @@
   .mapbullet.current { box-shadow:0 0 0 3px #000, 0 2px 6px rgba(0,0,0,.35); }
   .pop { animation:pop .35s cubic-bezier(.2,1.4,.4,1); }
   @keyframes pop { from { transform:scale(.3); } to { transform:scale(1); } }
+  #areachip { position:fixed; z-index:550; top:70px; left:50%; transform:translateX(-50%); background:#000; color:#fff;
+              border-radius:99px; padding:8px 16px; font-size:14px; box-shadow:0 4px 14px rgba(0,0,0,.3); white-space:nowrap; }
+  #areachip .spin { display:inline-block; width:12px; height:12px; margin-right:8px; border:2px solid #555; border-top-color:#fff;
+                    border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; }
+  @media (max-width: 900px) { #areachip { top:auto; bottom:calc(40% + 20px); } }
   .worksign { background:#000; color:#fff; font-weight:700; font-size:12px; padding:5px 9px; border-radius:4px; white-space:nowrap;
               box-shadow:0 2px 6px rgba(0,0,0,.35); }
 
@@ -154,6 +159,7 @@
   section.lane h3 .bullet { width:30px; height:30px; font-size:13px; }
   .lane .summary { color:var(--soft); margin:4px 0 10px; font-size:14px; }
   .figures { display:flex; flex-wrap:wrap; gap:18px 26px; margin:4px 0 12px; }
+  .planner { margin:4px 0 12px; font-size:14px; } .planner a { font-weight:700; }
   .figure b { display:block; font-size:24px; line-height:1.1; letter-spacing:-.02em; }
   .figure span { font-size:12.5px; color:var(--soft); display:block; max-width:22ch; }
   .finding { display:grid; grid-template-columns:12px 1fr; gap:10px; padding:7px 0; font-size:14px; border-top:1px solid #eef0f2; }
@@ -219,6 +225,8 @@
   </div>
   <div class="scroll" id="r-body"></div>
 </aside>
+
+<div id="areachip" hidden role="status" aria-live="polite"></div>
 
 <div id="onboarding" hidden><div class="ob" role="dialog" aria-modal="true" aria-labelledby="ob-title" id="ob"></div></div>
 
@@ -379,6 +387,7 @@ async function startSearch(useCache) {
     finally { $('again-btn').disabled = false; }
   }
   $('areas').innerHTML = (found.neighborhoods || []).map(h => `<span class="area" title="${esc(h.why)}">${esc(h.name)}</span>`).join('');
+  (found.neighborhoods || []).forEach(h => searchedAreas.add(String(h.name || '').toLowerCase()));
   await rescore();
   const m = location.hash.match(/home=(\d+)/); if (m) openReport(+m[1]);   // deep link: #home=0 opens the best match
 }
@@ -450,6 +459,51 @@ async function addListing() {
 $('add-btn').onclick = addListing;
 ['add-addr','add-rent','add-url'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addListing(); } }));
 
+// ---------- zoom in to find more homes ----------
+// Zoom to street level and stop: we look up the neighborhood under the map's center, have Claude + Tavily
+// search listings there, and add the new homes as they're scored. Each neighborhood is searched once.
+const searchedAreas = new Set();
+let areaBusy = false, lastUserMove = 0, areaTimer = null, chipTimer = null;
+['wheel', 'mousedown', 'touchstart', 'keydown', 'dblclick'].forEach(ev =>
+  $('map').addEventListener(ev, () => { lastUserMove = Date.now(); }, { passive:true }));
+function chip(html, ms) {
+  clearTimeout(chipTimer); $('areachip').innerHTML = html; $('areachip').hidden = !html;
+  if (ms) chipTimer = setTimeout(() => { $('areachip').hidden = true; }, ms);
+}
+map.on('moveend', () => {
+  clearTimeout(areaTimer);
+  if (Date.now() - lastUserMove > 4000 || areaBusy || current || !profile || $('signbar').hidden) return;
+  if (map.getZoom() < 14) { if (map.getZoom() >= 12 && !areaBusy) chip('Zoom in on a neighborhood to find more homes there', 3500); return; }
+  areaTimer = setTimeout(searchHere, 900);
+});
+async function searchHere() {
+  const c = map.getCenter();
+  let area;
+  try { area = await fetch(`/api/area?lat=${c.lat}&lon=${c.lng}`).then(r => r.json()); } catch { return; }
+  const key = String(area.name || '').toLowerCase();
+  if (!area.name || searchedAreas.has(key)) { if (area.name) chip(`Already searched ${esc(area.name)}`, 2500); return; }
+  searchedAreas.add(key); areaBusy = true;
+  chip(`<span class="spin" aria-hidden="true"></span>Claude is searching listings in ${esc(area.name)}…`);
+  try {
+    const r = await post('/api/find', { ...searchRequest(), neighborhoods:[`${area.name}, ${area.borough || ''}`.replace(/, $/, '')], max_listings:6 });
+    const seen = new Set(homes.flatMap(h => [h.url, String(h.address).toLowerCase()]).filter(Boolean));
+    const fresh = (r.listings || []).filter(l => !seen.has(l.url) && !seen.has(String(l.address).toLowerCase()))
+                                    .map(l => ({ ...l, neighborhood: l.neighborhood || area.name, fresh:true }));
+    if (found && r.trace) found.trace = (found.trace || []).concat(r.trace);
+    if (!fresh.length) { chip(`No new listings in ${esc(area.name)} under your budget right now`, 4000); return; }
+    homes.push(...fresh); renderStations();
+    chip(`<span class="spin" aria-hidden="true"></span>Found ${fresh.length} in ${esc(area.name)}. Checking city records…`);
+    const sreq = searchRequest(), id = runId;
+    await Promise.all(fresh.map(h => post('/api/score', { sreq, listing: listingOf(h) })
+      .then(x => { if (id === runId) { Object.assign(h, x); drawHomes(); renderStations(); } })
+      .catch(e => { console.error(e); h.error = 'score'; renderStations(); })));
+    const placed = homes.filter(h => h.place).length;
+    $('board-title').textContent = `${placed} homes, best match first`;
+    chip(`Added ${fresh.filter(h => h.place).length} homes in ${esc(area.name)}`, 4000);
+  } catch (e) { console.error(e); searchedAreas.delete(key); chip(`The search in ${esc(area.name)} didn't finish. Move the map to try again.`, 4000); }
+  finally { areaBusy = false; }
+}
+
 // ---------- the report ----------
 function closeReport() {
   const wasOpen = current != null; openId++;
@@ -484,7 +538,8 @@ function lane(r) {
     r.trace.map(t => `<li>${t.tool === 'read_pages' ? 'Read' : 'Searched'}: ${esc(t.input.query || (t.input.urls || []).join(', '))}</li>`).join('')}</ul></details>` : '';
   const summary = (r.actions || []).length && /\d+\s+things?\s+you\s+can\s+do/i.test(r.summary || '') ? 'See Who to call above.' : r.summary;
   return `<h3><span>${esc(r.title)}</span>${r.score != null ? `<span class="bullet ${band(r.score)}" aria-label="score ${r.score}">${r.score}</span>` : ''}</h3>
-    <p class="summary">${esc(summary)}</p>${figures}${findings}${trace}
+    <p class="summary">${esc(summary)}</p>${figures}${findings}${r.track === 'commute' ? (r.actions || []).map(a =>
+      `<p class="planner"><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.label)}</a> <span class="sub">${esc(a.detail)}</span></p>`).join('') : ''}${trace}
     <details class="more"><summary>Raw records</summary><pre>${esc(JSON.stringify(r.data, null, 2))}</pre></details>`;
 }
 
@@ -548,7 +603,7 @@ async function openReport(i, byRank) {
 }
 
 function renderWho(results) {
-  const acts = results.flatMap(r => r.actions || []); if (!acts.length) return;
+  const acts = results.filter(r => r.track !== 'commute').flatMap(r => r.actions || []); if (!acts.length) return;
   $('r-who').hidden = false;
   $('r-who-list').innerHTML = acts.map(a => `<div class="act"><b>${esc(a.label)}</b>${esc(a.detail)}${a.url ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('');
 }

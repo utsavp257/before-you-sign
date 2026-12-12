@@ -212,6 +212,40 @@ async def run(place: Place, req: CheckRequest) -> dict:
         if transit_best is not None:
             flags.insert(0, flag("green" if transit_best <= 35 else "amber" if transit_best <= 55 else "red",
                                  f"Best transit commute to work: about {transit_best} min (estimate)"))
+        # Home report: replace the estimate with a real routed trip from lane 4's planner
+        # (live MTA, transfers, fares, step-free check). Too slow for ranking, so full mode only.
+        routed = None
+        if not req.quick:
+            try:
+                from app.lane4 import commute as lane4
+                routed = await asyncio.wait_for(asyncio.to_thread(
+                    lane4.commute_summary, {"lat": place.lat, "lon": place.lon, "name": place.label},
+                    {"lat": work.lat, "lon": work.lon, "name": work.label}), 40)
+            except Exception:
+                routed = None
+        if routed and routed.get("best_minutes"):
+            mins, label = round(routed["best_minutes"]), routed.get("best_label") or "transit"
+            cost = routed.get("best_cost")
+            stats = [x for x in stats if x["label"] != "Subway (est.)"]
+            stats.insert(0, {"label": "Best route to work", "value": f"{mins} min",
+                             "note": label + (f", ${cost:.2f}" if isinstance(cost, (int, float)) else "") + ", live MTA routing"})
+            flags = [f for f in flags if not f["text"].startswith("Best transit commute")]
+            flags.insert(0, flag("green" if mins <= 35 else "amber" if mins <= 55 else "red",
+                                 f"Best route to work: {label}, about {mins} min"
+                                 + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""), "https://new.mta.info/"))
+            if "step_free" in req.needs or req.weight("accessibility") >= 4:
+                ok = routed.get("accessible_route")
+                far = any(f["text"].startswith("No step-free (ADA) subway station") for f in flags)
+                flags.insert(1, flag("green" if ok and not far else "amber" if ok else "red",
+                                     ("A step-free route to work exists, but it starts with a longer walk to an accessible station"
+                                      if far else "A step-free route to work is available right now") if ok
+                                     else "No step-free route to work right now (elevator outages or stairs-only stations)",
+                                     "https://new.mta.info/elevator-escalator-status"))
+            scores["commute"] = commute_score(mins)
+            data["routed"] = routed
+        actions = [{"label": "Plan this commute step by step",
+                    "detail": "Every leg with live trains, Citi Bike docks and Uber prices, plus step-free routing.",
+                    "url": "/lane4/commute"}] if not req.quick else []
         points.append({"lat": work.lat, "lon": work.lon, "kind": "work", "label": f"Work: {work.label}"})
         data.update({"work": work.label, "minutes": times})
 
@@ -219,4 +253,5 @@ async def run(place: Place, req: CheckRequest) -> dict:
                   score=scores.get("commute"), scores={k: v for k, v in scores.items() if v is not None},
                   summary=(f"{len(stations)} subway stations and {len(bikes)} Citi Bike docks nearby"
                            + (f"; {len(alerts)} live MTA alert(s)" if alerts else "") + "."),
-                  flags=flags, stats=stats, points=points, data=data)
+                  flags=flags, stats=stats, points=points, data=data,
+                  actions=locals().get("actions") or [])

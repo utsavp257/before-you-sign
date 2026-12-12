@@ -36,7 +36,12 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/")
 async def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "backup.html")   # the app: onboarding, match map, home report
+
+
+@app.get("/check")
+async def check_one_address():
+    return FileResponse(STATIC / "index.html")    # older single-address checker
 
 
 @app.get("/api/tracks")
@@ -122,3 +127,7 @@ async def api_verdict(body: VerdictBody):
 # Search flow (frozen, owner: Utsav): /find page, /api/find, /api/score. Keep these two lines at the end.
 from app.search_api import router as search_router  # noqa: E402
 app.include_router(search_router)
+
+# Lane 4 commute & safety planner (Diante): full map app at /lane4/commute, its API under /lane4/api/...
+from app.lane4.commute_api import router as lane4_router  # noqa: E402
+app.include_router(lane4_router, prefix="/lane4")
