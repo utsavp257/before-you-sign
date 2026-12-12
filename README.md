@@ -42,56 +42,43 @@ contract, each lane's must/should items and the timeline.
 
 ## The 5 lanes
 
-### 1. City Hall's file, decoded
-**Files:** `app/tracks/building.py` · **Uses:** NYC Open Data + Claude
+Everyone says what matters to them: commute, rent, maintenance, safety and accessibility, each weighted 0–5, plus a
+work address, a budget and needs like step-free access. Every lane feeds those priorities, and the app combines them
+into a **personal fit score**.
 
-Turns HPD's records into something a renter understands.
-- Stat tiles: open Class C and Class B violations, heat complaints in the last 12 months, year built.
-- Claude rewrites the latest hazardous violations in plain English, e.g. "No heat reported 3 times since October.
-  Class C: the landlord must fix it within 24 hours."
-- Heat complaints for each of the last 3 winters, flagged if they're rising.
-- "What changed in the last 30 days": new violations and complaints. This is our "watch this building" Monitor story.
+### 1. Building: maintenance & accessibility
+**Files:** `app/tracks/building.py` · **Uses:** NYC Open Data + Claude · **Feeds:** maintenance, accessibility
+- Open hazardous violations, heat complaints and elevator complaints, with violations rewritten in plain English by Claude.
+- Accessibility: elevator building or walk-up, number of floors, elevator outages. Red flag if you need step-free access.
+- Heat complaints over the last 3 winters, and what changed in the last 30 days.
 
 ### 2. Landlord dossier
-**Files:** `app/tracks/landlord.py` · **Uses:** HPD registrations + Claude driving Tavily (Entity, Search)
+**Files:** `app/tracks/landlord.py` · **Uses:** HPD registrations + Claude driving Tavily (Entity, Search) · **Feeds:** maintenance
+- Who's behind the LLC: lawsuits, HPD or Attorney General actions, news and tenant reports, all cited.
+- The landlord's other buildings and their combined hazardous violations, shown on the map.
 
-Shows who is actually behind the building.
-- The HPD-registered owner, head officer and managing agent.
-- Claude uses Tavily to profile the people behind the LLC: lawsuits, HPD or Attorney General actions, news and tenant
-  reports, with every claim cited.
-- The landlord's other buildings, from open data, with their combined hazardous violations, shown on the map.
-- A check against the NYC Public Advocate's worst-landlord list.
+### 3. Rent & who to call
+**Files:** `app/tracks/listing.py`, `app/tracks/rights.py` · **Uses:** Claude driving Tavily (Research, List, Entity) · **Feeds:** rent
+- Live market rent for the neighborhood compared with your budget and the listing; move-in cost; the FARE Act broker-fee check.
+- Your council member by name, 311 for heat inspections, the rent history if the building is likely stabilized, and free legal aid nearby.
 
-### 3. Who to call & your rights
-**Files:** `app/tracks/rights.py`, `app/tracks/listing.py` · **Uses:** Claude driving Tavily (Research, List, Entity)
+### 4. Commute & safety
+**Files:** `app/tracks/commute.py`, `app/tracks/neighborhood.py` · **Uses:** live MTA, Citi Bike and routing, plus NYPD and 311 · **Feeds:** commute, crime, accessibility
+- Door-to-door time to work by subway, Citi Bike, car/Uber and walking.
+- Live MTA alerts on your lines, live Citi Bike dock availability, and step-free stations with live elevator status.
+- Crime within 250 m compared with the precinct average; noise and rodent complaints.
 
-Turns the findings into things you can do.
-- Your council member by name, with phone and email, plus your community board and its next meeting.
-- Who to call for this building's problems: 311 heat inspections, an HP Action for repairs, and the rent history if
-  the building is likely rent-stabilized.
-- Tenant organizations and free legal aid nearby, plus warming centers if the building has heat problems.
-- If you paste a listing: the FARE Act broker-fee check and the fee caps.
-
-### 4. Neighborhood & live news
-**Files:** `app/tracks/neighborhood.py` · **Uses:** NYPD + 311 + DOB open data, Claude driving Tavily (Search)
-
-What's happening on this block.
-- Crime within 250 m compared to the precinct average, plus noise and rodent complaints.
-- Live block news from Tavily: fires, outages, construction accidents, tenant rallies, all cited.
-- Subway stations and active construction nearby, as map points.
-
-### 5. UI, verdict & demo
+### 5. Priorities, UI, verdict & demo
 **Files:** `static/index.html`, `app/main.py` · **Uses:** Leaflet, Claude
-
-What the judges see.
-- Map with the building footprint and every lane's points, with a legend and layer toggles.
-- Verdict banner: an A–F grade and the top reasons, then "Who to call", gathered from every lane.
-- Loading states and polish, so the run looks like a product.
+- The "What matters to you" panel: work address, budget, priority sliders and needs.
+- The personal fit score with a breakdown per priority, and a verdict headline that reflects your priorities.
+- Map layers for subway, Citi Bike, work, crime, 311 and portfolio; "Who to call"; persona buttons for the demo.
 - Owns the demo script and the recording.
 
 ### Check before you push
 ```bash
-uv run python scripts/try.py <building|landlord|rights|listing|neighborhood|all> "1520 Sedgwick Ave Bronx"
+uv run python scripts/try.py <building|landlord|rights|listing|commute|neighborhood|all> "1520 Sedgwick Ave Bronx" \
+  --work "350 5th Ave Manhattan" --budget 2400 --priority commute=5 --needs step_free
 ```
 
 ## Data sources (all checked live on 2026-12-12)
@@ -114,6 +101,12 @@ uv run python scripts/try.py <building|landlord|rights|listing|neighborhood|all>
 | NYPD complaints, historic | `qgea-i56i` | same |
 | 311 requests | `erm2-nwe9` | `within_circle(location, lat, lon, m)` |
 | Rodent inspections | `p937-wjvj` | bbl / lat-lon |
+| MTA subway stations (ADA, routes) | data.ny.gov `39hk-dx4f` | `within_circle(georeference, …)` |
+| MTA live subway alerts | `api-endpoint.mta.info/Dataservice/mtagtfsfeeds/camsys%2Fsubway-alerts.json` (no key) | route_id |
+| MTA live elevator/escalator status | `.../nyct%2Fnyct_ene.json` (no key) | station |
+| Citi Bike live docks | `gbfs.citibikenyc.com/gbfs/en/station_status.json` + `station_information.json` | station_id |
+| Travel times (bike/car/foot) | `routing.openstreetmap.de/routed-{bike,car,foot}/route/v1/driving/{lon,lat};{lon,lat}` | |
+| DOB elevator compliance | `e5aq-a4j2` | bin |
 | Live web: listing text, landlord news, Reddit, market rent | Tavily Extract / Search / Research | |
 | Owner portfolios (manual check) | JustFix Who Owns What, whoownswhat.justfix.org | |
 | Rent history (tenant requests it) | NYS HCR/DHCR rent history | not an API; just tell the user how to ask |

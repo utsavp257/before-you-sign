@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.core import CheckRequest, geocode, validate  # noqa: E402
+from app.core import CheckRequest, fit_score, geocode, validate  # noqa: E402
 from app.tracks import TRACKS  # noqa: E402
 
 
@@ -25,11 +25,17 @@ async def main() -> int:
     ap.add_argument("address")
     ap.add_argument("--listing-url")
     ap.add_argument("--listing-text")
+    ap.add_argument("--work", help="work address, for the commute lane")
+    ap.add_argument("--budget", type=int, help="max monthly rent")
+    ap.add_argument("--priority", action="append", default=[], help="e.g. --priority commute=5 (0-5)")
+    ap.add_argument("--needs", action="append", default=[], help="e.g. --needs step_free")
     ap.add_argument("--full", action="store_true", help="print the whole JSON result")
     a = ap.parse_args()
 
     names = list(TRACKS) if a.track == "all" else [a.track]
-    req = CheckRequest(address=a.address, listing_url=a.listing_url, listing_text=a.listing_text)
+    pri = {k: int(v) for k, v in (p.split("=") for p in a.priority)}
+    req = CheckRequest(address=a.address, listing_url=a.listing_url, listing_text=a.listing_text,
+                       work_address=a.work, budget=a.budget, priorities=pri, needs=a.needs)
     place = await geocode(a.address)
     print(f"📍 {place.label}  bbl={place.bbl} bin={place.bin}\n")
 
@@ -42,7 +48,8 @@ async def main() -> int:
         return n, r, validate(r), time.time() - t0
 
     failed = 0
-    for n, r, errs, secs in await asyncio.gather(*[one(n) for n in names]):
+    ran = await asyncio.gather(*[one(n) for n in names])
+    for n, r, errs, secs in ran:
         ok = not errs
         failed += not ok
         print(f"{'✅' if ok else '❌'} {n}  ({secs:.1f}s)")
@@ -54,6 +61,8 @@ async def main() -> int:
                 print(f"   → {x.get('label')}: {x.get('url')}")
             for s in r.get("stats", [])[:6]:
                 print(f"   # {s.get('label')}: {s.get('value')}")
+            if r.get("scores"):
+                print(f"   scores={r['scores']}")
             if r.get("trace"):
                 print(f"   Claude made {len(r['trace'])} Tavily call(s)")
             print(f"   points={len(r.get('points', []))} geojson={bool(r.get('geojson'))} skip={r.get('skip', False)}")
@@ -62,6 +71,8 @@ async def main() -> int:
         for e in errs:
             print(f"   ⚠ {e}")
         print()
+    if a.track == "all":
+        print("personal fit:", fit_score([r for _, r, _, _ in ran if r], pri))
     return 1 if failed else 0
 
 

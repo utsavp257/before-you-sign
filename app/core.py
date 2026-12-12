@@ -62,10 +62,20 @@ def tavily() -> AsyncTavilyClient:
 
 # ---------- request / place ----------
 
+PRIORITIES = ("maintenance", "crime", "commute", "rent", "accessibility")
+
+
 class CheckRequest(BaseModel):
     address: str
     listing_url: str | None = None
     listing_text: str | None = None
+    work_address: str | None = None          # where this person commutes to
+    budget: int | None = None                # max monthly rent, dollars
+    priorities: dict[str, int] = {}          # PRIORITIES -> 0 (don't care) .. 5 (dealbreaker)
+    needs: list[str] = []                    # e.g. ["step_free", "elevator", "bike"]
+
+    def weight(self, key: str) -> int:
+        return int(self.priorities.get(key, 3))
 
 
 @dataclass
@@ -222,7 +232,8 @@ def flag(level: str, text: str, source: str | None = None) -> dict:
 
 
 def result(track: str, title: str, *, score=None, summary="", flags=None,
-           data=None, points=None, geojson=None, trace=None, actions=None, stats=None) -> dict:
+           data=None, points=None, geojson=None, trace=None, actions=None, stats=None,
+           scores=None) -> dict:
     return {
         "track": track, "title": title, "score": score, "summary": summary,
         "flags": flags or [], "data": data or {}, "points": points or [],
@@ -230,7 +241,33 @@ def result(track: str, title: str, *, score=None, summary="", flags=None,
         "trace": trace or [],      # from claude_agent: what Claude searched/read
         "actions": actions or [],  # [{"label", "detail", "url"}]: who to call / what to do
         "stats": stats or [],      # [{"label", "value", "note"}]: big-number tiles on the card
+        "scores": scores or {},    # {priority: 0-100} this lane contributes to the personal fit score
     }
+
+
+# ---------- personal fit score (lane 5 displays it) ----------
+
+DEFAULT_PRIORITY = {"building": "maintenance", "neighborhood": "crime", "listing": "rent", "commute": "commute"}
+
+
+def fit_score(results: list[dict], priorities: dict[str, int]) -> dict:
+    """Weighted average of every lane's `scores` by this person's priorities (0-5, default 3).
+    A lane without `scores` counts its overall `score` toward DEFAULT_PRIORITY[track].
+    Returns {"fit": 0-100|None, "by_priority": {priority: {"score", "weight"}}}."""
+    pooled: dict[str, list[float]] = {}
+    for r in results:
+        if r.get("skip") or r.get("error"):
+            continue
+        sc = dict(r.get("scores") or {})
+        if not sc and r.get("score") is not None and r.get("track") in DEFAULT_PRIORITY:
+            sc = {DEFAULT_PRIORITY[r["track"]]: r["score"]}
+        for k, v in sc.items():
+            if k in PRIORITIES and isinstance(v, (int, float)):
+                pooled.setdefault(k, []).append(float(v))
+    by = {k: {"score": round(sum(v) / len(v)), "weight": int(priorities.get(k, 3))} for k, v in pooled.items()}
+    total_w = sum(x["weight"] for x in by.values())
+    fit = round(sum(x["score"] * x["weight"] for x in by.values()) / total_w) if total_w else None
+    return {"fit": fit, "by_priority": by}
 
 
 # ---------- contract check (scripts/try.py runs this; run it before you push) ----------
@@ -259,6 +296,9 @@ def validate(r: dict) -> list[str]:
         if not (isinstance(p, dict) and isinstance(p.get("lat"), float) and isinstance(p.get("lon"), float)):
             errs.append(f"points[{i}] needs float lat/lon: {p!r}")
             break
+    for k, v in (r.get("scores") or {}).items():
+        if k not in PRIORITIES or not isinstance(v, (int, float)) or not 0 <= v <= 100:
+            errs.append(f"scores[{k!r}] must use a key in {PRIORITIES} with a 0-100 value, got {v!r}")
     for i, st in enumerate(r.get("stats") or []):
         if not isinstance(st, dict) or "label" not in st or "value" not in st:
             errs.append(f"stats[{i}] needs label and value: {st!r}")
