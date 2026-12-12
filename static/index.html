@@ -72,8 +72,12 @@ function renderCard(r) {
   const el = document.getElementById('card-' + r.track);
   const flags = (r.flags || []).map(f => `<div class="flag"><span class="dot ${esc(f.level)}"></span>
       <div>${esc(f.text)}${f.source ? ` <a href="${esc(f.source)}" target="_blank">source</a>` : ''}</div></div>`).join('');
+  const actions = (r.actions || []).map(a => `<div class="flag"><span class="dot" style="background:var(--accent)"></span>
+      <div><b>${esc(a.label)}</b> ${esc(a.detail)}${a.url ? ` <a href="${esc(a.url)}" target="_blank">link</a>` : ''}</div></div>`).join('');
+  const trace = (r.trace || []).length ? `<details><summary>Claude ran ${r.trace.length} Tavily call(s)</summary><ul>${
+      r.trace.map(t => `<li>${esc(t.tool)}: ${esc(t.input.query || (t.input.urls || []).join(', '))}</li>`).join('')}</ul></details>` : '';
   el.innerHTML = `<h3>${esc(r.title)} <span class="score" style="background:${scoreColor(r.score)}">${r.score ?? '–'}</span></h3>
-    <div class="summary">${esc(r.summary)} <span style="font-size:11px">(${r.seconds}s)</span></div>${flags}
+    <div class="summary">${esc(r.summary)} <span style="font-size:11px">(${r.seconds}s)</span></div>${flags}${actions}${trace}
     <details><summary>raw data</summary><pre>${esc(JSON.stringify(r.data, null, 2))}</pre></details>`;
   if (r.geojson) L.geoJSON(r.geojson, { style: { color: '#16181d', weight: 3, fillOpacity: .35, fillColor: '#1d4ed8' } }).addTo(layer);
   for (const p of r.points || [])

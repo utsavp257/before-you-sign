@@ -1,8 +1,7 @@
 # Before You Sign
 
-Paste a NYC apartment listing and address. In 30 seconds, see every red flag: illegal fees, building
-violations, landlord history and the block's safety, all on a live map, with a Claude verdict
-and questions to ask before you sign.
+City Hall already has a file on every NYC building. Type an address and get it decoded in 30 seconds:
+violations in plain English, heat history, who really owns it, what's around it on a map, and who to call.
 
 ## Run it
 
@@ -36,16 +35,20 @@ PYTHONPATH=. uv run python -c "import asyncio; from app.core import geocode; fro
 p=asyncio.run(geocode('1520 Sedgwick Ave Bronx')); print(asyncio.run(t.run(p, None)))"
 ```
 
-## The 4 tracks
+## Plan
 
-| Track | File | Owner | Core (done) | Next features, in priority order |
-|---|---|---|---|---|
-| 1. Listing & money | `listing.py` | | Tavily Extract of the listing; FARE Act broker-fee check; fee caps; live market-rent sanity check | 1. Total move-in cost  2. Scam patterns (wire before viewing, owner abroad, price far below market)  3. Rent vs. live comps from Tavily Search on StreetEasy/Zillow |
-| 2. Building health | `building.py` | | HPD violations by class, HPD complaints (heat, pests), housing court, bedbugs, evictions, rent-stabilization hint | 1. DOB + ECB violations  2. Active construction permits (scaffolding, noise)  3. Heat complaints per winter trend chart  4. Elevator and boiler inspections |
-| 3. Landlord intel | `landlord.py` | | HPD owner/agent/head officer → Tavily live search for lawsuits, news, Reddit → Claude flags with citations | 1. Owner portfolio: other buildings with the same contacts and their combined violations  2. Tavily Research endpoint for a deeper dossier  3. Worst-landlord-list check (Public Advocate) |
-| 4. Neighborhood & map | `neighborhood.py` + `static/index.html` | | Footprint polygon, felonies within 250 m (YTD), 311 quality-of-life within 150 m (90 days), all on Leaflet | 1. Layer toggles + legend  2. Subway stations and walk time  3. Live block news via Tavily ("fire at …", "shooting near …")  4. Crime vs. precinct average  5. Flood zone |
+**Read [SPEC.md](SPEC.md)**: we're on Track 1 (City Hall Decoded). It covers the 4 lanes with must/should items,
+the timeline (feature freeze 2:15, recording 2:30) and the demo script.
 
-Whoever finishes first takes the **verdict + demo polish** (`/api/verdict`, verdict banner, demo script).
+| Lane | File(s) |
+|---|---|
+| 1. City Hall's file, decoded | `app/tracks/building.py` |
+| 2. Landlord dossier | `app/tracks/landlord.py` |
+| 3. Who to call & your rights | `app/tracks/rights.py` (new), `app/tracks/listing.py` |
+| 4. Map, verdict & demo | `app/tracks/neighborhood.py`, `static/index.html`, `/api/verdict` in `app/main.py` |
+
+Shared helper: `claude_agent(system, user)` in `app/core.py` lets Claude call Tavily (`web_search`, `read_pages`)
+itself and returns `(json, trace)`. Put the trace in your result so the UI shows what Claude searched.
 
 ## Data sources (all checked live on 2026-12-12)
 

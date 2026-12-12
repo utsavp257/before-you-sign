@@ -130,19 +130,87 @@ def dataset_url(dataset: str) -> str:
 
 # ---------- Claude ----------
 
-async def claude_json(system: str, user: str, max_tokens: int = 2000) -> dict:
-    """Ask Claude for a single JSON object and parse it."""
-    msg = await claude().messages.create(
-        model=CLAUDE_MODEL,
-        max_tokens=max_tokens,
-        system=system + "\n\nRespond with ONE JSON object and nothing else.",
-        messages=[{"role": "user", "content": user}],
-    )
+JSON_NOTE = "\n\nWhen you are done, respond with ONE JSON object and nothing else."
+
+
+def _parse_json(msg) -> dict:
     text = "".join(b.text for b in msg.content if b.type == "text")
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         raise ValueError(f"Claude returned no JSON: {text[:200]}")
     return json.loads(m.group(0))
+
+
+async def claude_json(system: str, user: str, max_tokens: int = 2000) -> dict:
+    """One-shot: ask Claude for a single JSON object and parse it."""
+    msg = await claude().messages.create(
+        model=CLAUDE_MODEL, max_tokens=max_tokens, system=system + JSON_NOTE,
+        messages=[{"role": "user", "content": user}],
+    )
+    return _parse_json(msg)
+
+
+# ---------- Claude agent with Tavily tools ----------
+# Claude decides what to search and read. The trace is shown in the UI so judges
+# can see Claude driving Tavily ("Real Claude + Tavily" is a scoring criterion).
+
+TAVILY_TOOLS = [
+    {"name": "web_search",
+     "description": "Live web search (Tavily). Returns titles, URLs and page-text snippets. "
+                    "Use topic='news' and time_range for recent events.",
+     "input_schema": {"type": "object", "properties": {
+         "query": {"type": "string"},
+         "topic": {"type": "string", "enum": ["general", "news"]},
+         "time_range": {"type": "string", "enum": ["day", "week", "month", "year"]},
+         "include_domains": {"type": "array", "items": {"type": "string"}}},
+         "required": ["query"]}},
+    {"name": "read_pages",
+     "description": "Read the full text of up to 3 web pages (Tavily Extract).",
+     "input_schema": {"type": "object", "properties": {
+         "urls": {"type": "array", "items": {"type": "string"}, "maxItems": 3}},
+         "required": ["urls"]}},
+]
+
+
+async def _run_tool(name: str, args: dict) -> str:
+    if name == "web_search":
+        r = await tavily().search(
+            args["query"], topic=args.get("topic"), time_range=args.get("time_range"),
+            include_domains=args.get("include_domains"), max_results=5, search_depth="advanced")
+        return json.dumps([{"title": x["title"], "url": x["url"], "content": x["content"][:700]}
+                           for x in r.get("results", [])])
+    if name == "read_pages":
+        r = await tavily().extract(urls=args["urls"][:3])
+        return json.dumps([{"url": x["url"], "text": (x.get("raw_content") or "")[:5000]}
+                           for x in r.get("results", [])])
+    return f"unknown tool {name}"
+
+
+async def claude_agent(system: str, user: str, max_turns: int = 6,
+                       max_tokens: int = 3000) -> tuple[dict, list[dict]]:
+    """Let Claude call Tavily tools until it can answer. Returns (json_answer, trace)."""
+    import asyncio
+    trace: list[dict] = []
+    messages = [{"role": "user", "content": user}]
+    for turn in range(max_turns):
+        last = turn == max_turns - 1
+        msg = await claude().messages.create(
+            model=CLAUDE_MODEL, max_tokens=max_tokens, system=system + JSON_NOTE,
+            tools=TAVILY_TOOLS, tool_choice={"type": "none"} if last else {"type": "auto"},
+            messages=messages,
+        )
+        if msg.stop_reason != "tool_use":
+            return _parse_json(msg), trace
+        messages.append({"role": "assistant", "content": msg.content})
+        calls = [b for b in msg.content if b.type == "tool_use"]
+        outs = await asyncio.gather(*[_run_tool(b.name, b.input) for b in calls], return_exceptions=True)
+        results = []
+        for b, o in zip(calls, outs):
+            trace.append({"tool": b.name, "input": b.input})
+            results.append({"type": "tool_result", "tool_use_id": b.id,
+                            "content": f"error: {o}" if isinstance(o, Exception) else o})
+        messages.append({"role": "user", "content": results})
+    raise RuntimeError("agent ran out of turns")
 
 
 # ---------- result helpers ----------
@@ -152,9 +220,11 @@ def flag(level: str, text: str, source: str | None = None) -> dict:
 
 
 def result(track: str, title: str, *, score=None, summary="", flags=None,
-           data=None, points=None, geojson=None) -> dict:
+           data=None, points=None, geojson=None, trace=None, actions=None) -> dict:
     return {
         "track": track, "title": title, "score": score, "summary": summary,
         "flags": flags or [], "data": data or {}, "points": points or [],
         "geojson": geojson,
+        "trace": trace or [],      # from claude_agent: what Claude searched/read
+        "actions": actions or [],  # [{"label", "detail", "url"}]: who to call / what to do
     }
