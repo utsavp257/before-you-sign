@@ -54,6 +54,8 @@ def claude() -> AsyncAnthropic:
 
 def tavily() -> AsyncTavilyClient:
     global _tavily
+    if not os.getenv("TAVILY_API_KEY"):
+        raise RuntimeError("TAVILY_API_KEY missing: copy .env.example to .env and add your key")
     _tavily = _tavily or AsyncTavilyClient(api_key=os.environ["TAVILY_API_KEY"])
     return _tavily
 
@@ -220,11 +222,48 @@ def flag(level: str, text: str, source: str | None = None) -> dict:
 
 
 def result(track: str, title: str, *, score=None, summary="", flags=None,
-           data=None, points=None, geojson=None, trace=None, actions=None) -> dict:
+           data=None, points=None, geojson=None, trace=None, actions=None, stats=None) -> dict:
     return {
         "track": track, "title": title, "score": score, "summary": summary,
         "flags": flags or [], "data": data or {}, "points": points or [],
         "geojson": geojson,
         "trace": trace or [],      # from claude_agent: what Claude searched/read
         "actions": actions or [],  # [{"label", "detail", "url"}]: who to call / what to do
+        "stats": stats or [],      # [{"label", "value", "note"}]: big-number tiles on the card
     }
+
+
+# ---------- contract check (scripts/try.py runs this; run it before you push) ----------
+
+LEVELS = {"red", "amber", "green"}
+
+
+def validate(r: dict) -> list[str]:
+    """Return a list of contract problems (empty = good)."""
+    errs = []
+    need = {"track": str, "title": str, "summary": str, "flags": list, "data": dict,
+            "points": list, "trace": list, "actions": list, "stats": list}
+    for k, t in need.items():
+        if not isinstance(r.get(k), t):
+            errs.append(f"'{k}' must be {t.__name__}, got {type(r.get(k)).__name__}")
+    s = r.get("score")
+    if s is not None and not (isinstance(s, (int, float)) and 0 <= s <= 100):
+        errs.append(f"score must be 0-100 or None, got {s!r}")
+    for i, f in enumerate(r.get("flags") or []):
+        if not isinstance(f, dict) or f.get("level") not in LEVELS or not f.get("text"):
+            errs.append(f"flags[{i}] needs level in {LEVELS} and text: {f!r}")
+    for i, a in enumerate(r.get("actions") or []):
+        if not isinstance(a, dict) or not a.get("label"):
+            errs.append(f"actions[{i}] needs label (+ detail, url): {a!r}")
+    for i, p in enumerate((r.get("points") or [])[:50]):
+        if not (isinstance(p, dict) and isinstance(p.get("lat"), float) and isinstance(p.get("lon"), float)):
+            errs.append(f"points[{i}] needs float lat/lon: {p!r}")
+            break
+    for i, st in enumerate(r.get("stats") or []):
+        if not isinstance(st, dict) or "label" not in st or "value" not in st:
+            errs.append(f"stats[{i}] needs label and value: {st!r}")
+    try:
+        json.dumps(r)
+    except TypeError as e:
+        errs.append(f"not JSON-serializable: {e}")
+    return errs

@@ -1,9 +1,13 @@
-from app.tracks import building, landlord, listing, neighborhood
+"""FROZEN (owner: Utsav). Every lane is already registered; don't edit this file.
 
-# name -> async run(place, req). Order here = card order in the UI.
+name -> async run(place, req). Order here = card order in the UI.
+"""
+from app.tracks import building, landlord, listing, neighborhood, rights
+
 TRACKS = {
-    "listing": listing.run,
-    "building": building.run,
-    "landlord": landlord.run,
-    "neighborhood": neighborhood.run,
+    "building": building.run,      # lane 1
+    "landlord": landlord.run,      # lane 2
+    "rights": rights.run,          # lane 3
+    "listing": listing.run,        # lane 3 (only shows when a listing is given)
+    "neighborhood": neighborhood.run,  # lane 4
 }

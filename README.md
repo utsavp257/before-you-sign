@@ -37,18 +37,15 @@ p=asyncio.run(geocode('1520 Sedgwick Ave Bronx')); print(asyncio.run(t.run(p, No
 
 ## Plan
 
-**Read [SPEC.md](SPEC.md)**: we're on Track 1 (City Hall Decoded). It covers the 4 lanes with must/should items,
-the timeline (feature freeze 2:15, recording 2:30) and the demo script.
+**Read [SPEC.md](SPEC.md) before writing code.** It covers lane ownership, the frozen files, the git flow, the result
+contract, each lane's must/should items and the timeline.
 
-| Lane | File(s) |
-|---|---|
-| 1. City Hall's file, decoded | `app/tracks/building.py` |
-| 2. Landlord dossier | `app/tracks/landlord.py` |
-| 3. Who to call & your rights | `app/tracks/rights.py` (new), `app/tracks/listing.py` |
-| 4. Map, verdict & demo | `app/tracks/neighborhood.py`, `static/index.html`, `/api/verdict` in `app/main.py` |
-
-Shared helper: `claude_agent(system, user)` in `app/core.py` lets Claude call Tavily (`web_search`, `read_pages`)
-itself and returns `(json, trace)`. Put the trace in your result so the UI shows what Claude searched.
+| Lane | Files you own | Check before pushing |
+|---|---|---|
+| 1. City Hall's file, decoded | `app/tracks/building.py` | `uv run python scripts/try.py building "1520 Sedgwick Ave Bronx"` |
+| 2. Landlord dossier | `app/tracks/landlord.py` | `... try.py landlord ...` |
+| 3. Who to call & your rights | `app/tracks/rights.py`, `app/tracks/listing.py` | `... try.py rights ...` |
+| 4. Map, verdict & demo | `app/tracks/neighborhood.py`, `static/index.html`, `app/main.py` | `... try.py all ...` + the browser |
 
 ## Data sources (all checked live on 2026-12-12)
 

@@ -38,6 +38,10 @@ async def _listing_text(req: CheckRequest) -> tuple[str, str | None]:
 
 
 async def run(place: Place, req: CheckRequest) -> dict:
+    if not (req.listing_url or req.listing_text):
+        out = result("listing", "Listing & money", summary="No listing provided.")
+        out["skip"] = True  # UI hides this card
+        return out
     text_task = _listing_text(req)
     market_task = tavily().search(
         f"median rent {place.borough} near {place.street} NYC 2026 by bedroom",
@@ -46,8 +50,8 @@ async def run(place: Place, req: CheckRequest) -> dict:
     (text, src), market = await asyncio.gather(text_task, market_task)
 
     if not text:
-        return result("listing", "Listing & money", summary="No listing provided.",
-                      flags=[flag("amber", "Paste a listing URL or text to check fees and rent.")])
+        return result("listing", "Listing & money", summary="Couldn't read the listing.",
+                      flags=[flag("amber", "The site blocked reading it. Paste the listing text instead.")])
 
     market_ctx = "\n".join(f"- {m['title']} ({m['url']}): {m['content'][:300]}"
                            for m in market.get("results", []))

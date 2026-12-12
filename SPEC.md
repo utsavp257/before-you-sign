@@ -1,100 +1,220 @@
-# Before You Sign: spec (v2, after kickoff)
+# Before You Sign: build spec
 
-## Decision: Track 1, City Hall Decoded
+**Track 1, City Hall Decoded.** City Hall already has a file on every NYC building. Type an address and get it decoded
+in 30 seconds: hazardous violations in plain English, heat history, who really owns it, what's around it on a map,
+and **who to call**.
 
-**Pitch:** *The city already has a file on every NYC building: violations, heat complaints, court cases, who
-really owns it. It's spread over a dozen agencies and nobody reads it before signing a lease. Before You Sign
-decodes City Hall's file on any building in 30 seconds and tells you who to call about it.*
+Judges score 1–5 on: **Local impact** (breaks ties) · **It works** · **Real Claude + Tavily** · **Demo clarity**.
 
-Why this track:
-- Our data **is** local government: HPD, DOB, NYPD, 311 and housing court. The track's problem areas map
-  one-to-one: **local rules** (FARE Act, rent stabilization, heat law), **who to call** (HPD, 311, council member,
-  legal aid), **public meetings** (community board), **permits** (DOB construction next door).
-- **Local impact** breaks ties. About two-thirds of NYC households rent, and it's December, which is heat season.
-  The hook: *"Will this apartment have heat this winter? The city already knows."*
-- Ready for Anything and Main Street fit our data worse and will be crowded with weather and food-truck apps.
+---
 
-## How we score on each criterion (judges give 1–5 on each)
+## 0. Rules that make merging painless (read first)
 
-| Criterion | How we get a 5 |
+1. **You only edit the files your lane owns** (table below). Every lane is already registered and already works as a stub,
+   so `main` always runs, and any lane can merge in any order.
+2. **Frozen files: don't edit them.** `app/core.py`, `app/facts.py`, `app/tracks/__init__.py`, `scripts/try.py`,
+   `pyproject.toml`, `uv.lock`, `README.md`, `SPEC.md`. If you need something changed there, ask Utsav.
+3. **No new dependencies.** You have `httpx`, `anthropic`, `tavily-python`, `fastapi`, `pydantic` and the standard
+   library. (A new dependency changes `uv.lock` and conflicts with everyone else's branch.)
+4. **Never import another lane's file.** Shared building facts live in `app/facts.py` (`building_facts(place)`).
+5. **Before every push**, run your lane, then all lanes, and both must show ✅:
+   ```bash
+   uv run python scripts/try.py <your-lane> "1520 Sedgwick Ave Bronx"
+   uv run python scripts/try.py all "1520 Sedgwick Ave Bronx"
+   ```
+6. **Push early, push often.** Push a working improvement by **1:45** even if small. Feature freeze is **2:15**.
+
+| Lane | Owner | Files you own | Card name |
+|---|---|---|---|
+| 1. City Hall's file, decoded | | `app/tracks/building.py` | `building` |
+| 2. Landlord dossier | | `app/tracks/landlord.py` | `landlord` |
+| 3. Who to call & your rights | | `app/tracks/rights.py`, `app/tracks/listing.py` | `rights`, `listing` |
+| 4. Map, verdict & demo | | `app/tracks/neighborhood.py`, `static/index.html`, `app/main.py` | `neighborhood` + verdict |
+
+## 1. Setup (5 minutes)
+
+```bash
+git clone https://github.com/utsavp257/before-you-sign && cd before-you-sign
+cp .env.example .env           # your own ANTHROPIC_API_KEY + TAVILY_API_KEY (from today's credit codes)
+uv sync                        # needs uv: brew install uv  (or: pip install uv)
+uv run python scripts/try.py all "1520 Sedgwick Ave Bronx"
+uv run uvicorn app.main:app --reload --port 8000     # http://localhost:8000
+git checkout -b lane-<n>-<name>                       # e.g. lane-2-landlord
+```
+
+## 2. Git flow
+
+- Work on your own branch, `lane-<n>-<name>`. Commit and push whenever `try.py` is green:
+  `git push -u origin lane-2-landlord`
+- Open a PR into `main` (`gh pr create --fill`, or use the GitHub UI). **Utsav merges.** Because no two lanes share a file,
+  PRs merge without conflicts in any order.
+- After a merge, pull `main` into your branch: `git pull origin main`. (Merge, don't rebase.)
+- No push access? Send Utsav your GitHub username. Until then, fork the repo and open the PR from your fork.
+
+## 3. The contract (every lane returns this)
+
+Build it with `result(...)` from `app/core.py`. The UI renders every field generically, so **you never touch the UI**
+(except lane 4).
+
+```python
+from app.core import CheckRequest, Place, result, flag, soql, claude_json, claude_agent, dataset_url
+from app.facts import building_facts
+
+async def run(place: Place, req: CheckRequest) -> dict:
+    return result(
+        "landlord", "Landlord & management",           # track id (must match the table) + card title
+        score=72,                                       # 0-100 (100 = great) or None
+        summary="One sentence.",
+        flags=[flag("red", "Plain-English finding", "https://source")],     # red | amber | green
+        actions=[{"label": "Call 311", "detail": "why/how", "url": "https://..."}],  # blue "do this" rows
+        stats=[{"label": "Open Class C", "value": 74, "note": "immediately hazardous"}],  # big-number tiles
+        points=[{"lat": 40.1, "lon": -73.9, "kind": "crime", "label": "Robbery 2026-11-02"}],  # map dots (floats!)
+        geojson=None,                                   # map shape, e.g. a building footprint Feature
+        trace=trace,                                    # from claude_agent: shows "Claude ran N Tavily calls"
+        data={...},                                     # anything; shown under "raw data"
+    )
+```
+
+**What you get in `place`:** `label, lat, lon, bbl` (10 digits), `bin, house_number, street, borough`, plus
+`place.boro / place.block / place.lot` (unpadded, for HPD datasets that don't use `bbl`).
+**What you get in `req`:** `address, listing_url, listing_text`.
+
+**Helpers (all async):**
+| Helper | Use |
 |---|---|
-| **Local impact** (breaks ties) | A real Bronx/Brooklyn building on screen, real violations, and a real "call this number" ending. Every flag links to its city source. |
-| **It works** | Live run on an address nobody pre-picked (ask a judge for one). The open-data lanes need no keys and can't fail; any lane that errors shows its error and the rest keep going. |
-| **Real Claude + Tavily** | Claude **drives** Tavily through tool use (`claude_agent` in `core.py`), not a fixed pipeline. Each card shows "Claude ran N Tavily calls" with the queries. We use the Search, Entity, List and Research patterns from the kickoff slide. |
-| **Demo clarity** | One input box → cards fill in → map lights up → grade + "who to call". One story, one building, under 2 minutes. |
+| `await soql("wvxf-dwi5", where="...", select="...", group="...", order="...", limit=50)` | NYC Open Data query. Returns a list of dicts (every value is a **string**) |
+| `await claude_json(system, user)` | One Claude call that returns a parsed JSON dict |
+| `await claude_agent(system, user, max_turns=4)` | **Claude drives Tavily** (`web_search`, `read_pages`) until it can answer. Returns `(json_dict, trace)`. Put `trace` in your result. This is how we score on "Real Claude + Tavily" |
+| `await building_facts(place)` | `open_class_c, open_class_b, heat_complaints_12mo, year_built, residential_units, likely_rent_stabilized, council_district, council_url, community_board, police_precinct` |
+| `tavily()` | Raw `AsyncTavilyClient` (`search`, `extract`, `research`) if you need it directly |
 
-## The 4 lanes (one person each, one file each)
+**Guaranteed behaviour (already in `main.py`):** each lane is cut off after 75 s. A crash or timeout becomes an error
+card and the other lanes keep going. A contract violation is printed in the server log as `[contract]`.
 
-The shared contract is the same as before (top of `app/core.py`). It now has `trace` (filled by `claude_agent`)
-and `actions` (`[{label, detail, url}]`, rendered as blue "do this" rows).
+**Agent prompt tips:**
+- Tell Claude exactly which JSON keys to return (copy the contract fields you need).
+- Ask it to cite a URL for every flag.
+- Keep `max_turns` at 4 or less to stay under about 30 s.
+- Say *"state documented facts with links; never call anyone a criminal or scammer."*
 
-### Lane 1: City Hall's file, decoded (`app/tracks/building.py`)
-*Open data plus Claude. Works today; make it say what the records mean.*
-1. **Must:** Claude translates the top open violations from HPD's legal text into plain English, with what it
-   means for a tenant ("Class C, no heat: landlord must fix within 24 hours"). Use `novdescription` from `wvxf-dwi5`.
-2. **Must:** a heat-season record: heat/hot-water complaints per winter for the last 3 winters ("getting worse").
-3. **Should:** "What changed in the last 30 days": new violations and complaints, from the dates. This is our
-   **Monitor** story: "watch this building" re-runs it.
-4. **Could:** DOB/ECB violations (`3h2n-5cm9`, `6bgk-3dad`) and active permits next door (`rbx6-tga4`: scaffolding, noise).
+---
 
-### Lane 2: Landlord dossier (`app/tracks/landlord.py`)
-*Tavily **Entity** + **Search**. Rewrite to use `claude_agent`.*
-1. **Must:** switch to `claude_agent`. Give Claude the HPD-registered owner, head officer and managing agent.
-   Its job is to build a profile of who's really behind the LLC: lawsuits, AG/HPD actions, news, Reddit and
-   tenant reports, all cited.
-2. **Must:** owner portfolio from open data: other buildings with the same head officer or agent in
-   `feu5-w2e2` → `tesw-yqqr`, with their combined open Class C violations ("this landlord's 14 buildings have 600 open hazardous violations").
-3. **Should:** worst-landlord-list check (NYC Public Advocate's list, via `web_search` with `include_domains`).
-4. Keep the defamation guardrail: state documented facts with links, and never label anyone.
+## 4. Lane specs
 
-### Lane 3: Who to call & your rights (new `app/tracks/rights.py`; also owns `listing.py`)
-*Tavily **Research** + **List** + **Entity**. This is the "City Hall Decoded" payoff: it turns lanes 1–2 into actions.*
-1. **Must:** your **council member** and **community board** for this address. Use `claude_agent`: "Who is the
-   NYC council member for {address}, and how do I reach them?" Return as `actions` with phone, email and link.
-   Bonus: the next community board meeting date.
-2. **Must:** **who to call** for this building's problems. Given lane 1's findings (or a quick re-query), produce
-   actions such as: file a heat complaint (311 / HPD online), start an HP Action in housing court, request the
-   DHCR rent history if likely stabilized. Each with a real link.
-3. **Should:** a **List** of tenant help nearby (tenant unions, free legal aid, Right to Counsel eligibility),
-   plus warming centers if the building has heat problems (Ready-for-Anything crossover). Return names, addresses and hours.
-4. **Should:** keep the FARE Act listing check (`listing.py`) for when a listing URL or text is given.
-5. Tavily `research()` exists in the SDK but is asynchronous and slow. Use it only if it returns in under 20 s; otherwise `claude_agent`.
+Each lane has **Must** items (done by 1:45), **Should** items (by 2:15) and a **definition of done** that `try.py` can show.
 
-### Lane 4: Map, verdict & demo (`neighborhood.py`, `static/index.html`, `/api/verdict`)
-*Owns the demo, so stop features at 2:15.*
-1. **Must:** map legend and layer toggles (crime, 311, footprint). Color the footprint by verdict grade.
-2. **Must:** verdict banner leads with the grade, then **"Who to call"** pulled from lane 3's actions.
-3. **Should:** live block news via `claude_agent` (topic=news, time_range=month): "fire at …", "tenants rally at …".
-4. **Should:** cache results per address (an in-memory dict is enough) so a re-run during the demo is instant.
-5. **Owns the demo script and recording** (below).
+### Lane 1: City Hall's file, decoded · `building.py`
+*Works today (Open Data only). Your job: make the records mean something to a renter.*
 
-Register new tracks in `app/tracks/__init__.py` (add `"rights": rights.run`).
+**Must**
+1. **Stats tiles:** `Open Class C`, `Open Class B`, `Heat complaints (12 mo)`, `Built`.
+2. **Plain-English violations:** fetch the 15 most recent open B/C violations
+   (`soql("wvxf-dwi5", where=f"boroid='{place.boro}' AND block='{place.block}' AND lot='{place.lot}' AND violationstatus='Open' AND class in ('B','C')", select="class, novdescription, inspectiondate", order="inspectiondate DESC", limit=15)`).
+   Pass them to `claude_json` and ask for 3–5 grouped flags, e.g. *"No heat or hot water reported 3 times since
+   October (Class C: landlord must fix within 24 hours)"*. The source is `dataset_url("wvxf-dwi5")`.
+3. **Heat by winter:** heat/hot-water complaints from `ygpa-z7cr` (`major_category='HEAT/HOT WATER'`) for the last 3
+   winters (Oct–May). Add a stat (`"Heat complaints: 2024-25 → 2025-26"`) and flag if it's rising.
 
-## Timeline (hard stop 3:15)
+**Should**
+4. **Last 30 days** (our *Monitor* story: "watch this building"): new violations and complaints with dates in the
+   last 30 days. Add a stat and flag: *"2 new Class C violations since Nov 12"*.
+5. DOB/ECB violations (`3h2n-5cm9`, `6bgk-3dad`; fields `boro, block, lot`; check the padding with `try.py --full`).
 
+**Done when:** the card shows 4+ stat tiles and plain-English flags from Claude, and `try.py building` is ✅ in under 15 s.
+
+### Lane 2: Landlord dossier · `landlord.py`
+*Tavily Entity + Search. Who is actually behind this building?*
+
+**Must**
+1. **Switch to `claude_agent`.** Keep `_contacts(place)` (HPD-registered owner, head officer, agent, site manager). Give
+   them to `claude_agent` with this task: *"Build a profile of who owns and manages this building: the people behind
+   the LLC, lawsuits, HPD or Attorney General actions, news, and tenant reports on Reddit. Cite every claim."*
+   Return `score, summary, flags, people` and pass `trace=trace` into `result`.
+2. **Portfolio from open data (no AI needed, very convincing):** find other registrations that share the same head
+   officer or agent: `soql("feu5-w2e2", where=f"corporationname='{name}'" or firstname/lastname match, select="registrationid")`
+   → `soql("tesw-yqqr", where="registrationid in (...)")` → open Class C counts per building (`wvxf-dwi5` grouped by
+   `registrationid`). Add stats `Buildings in portfolio` and `Open Class C across portfolio`, and put each building on the
+   map as `points` with `kind="portfolio"` (lat/lon come from `building_facts`-style PLUTO lookups, or from the
+   `latitude/longitude` columns in `ygpa-z7cr`). Cap it at 25 buildings.
+
+**Should**
+3. NYC Public Advocate worst-landlord list: `web_search` with `include_domains=["advocate.nyc.gov"]`, or prompt the agent to check it.
+
+**Done when:** the card shows 2+ cited flags, `Claude ran N Tavily calls`, and a portfolio stat, in under 40 s.
+
+### Lane 3: Who to call & your rights · `rights.py` (+ `listing.py`)
+*Tavily Research + List + Entity. This is the "City Hall Decoded" payoff: findings become things to do.*
+**The stub already works** (council district, community board, heat, rent stabilization, legal help). Keep those as a fallback.
+
+**Must**
+1. **Name the council member** (Entity): `claude_agent` with `facts["council_url"]` → *"Who is the NYC council member
+   for district N? Return name, phone, email, office address. Read the page first."* Replace the generic council action
+   with *"Call Council Member X, (718) …"*.
+2. **Who to call, tailored:** from `building_facts` (heat, Class C, stabilized), make the actions specific
+   (*"17 heat complaints this year: if it happens to you, call 311 and ask for an HPD heat inspection"*).
+   Keep every URL real (the URLs in the stub are verified).
+
+**Should**
+3. **Tenant help nearby** (List): `claude_agent`, *"List tenant organizations and free legal-aid offices serving
+   {borough} near {address}, with address and hours"*. Return as actions. If `heat_complaints_12mo > 0`, also list
+   **warming centers** (a Ready-for-Anything crossover).
+4. **Next community board meeting** (public meetings): `web_search` for "{community_board} meeting December 2026".
+5. `listing.py` (FARE Act / fees check) only runs when a listing URL or text is given. Make sure it still passes:
+   `try.py listing "…" --listing-text "2BR $3,400, broker fee one month, application fee $100"`.
+
+Note: Tavily `research()` is asynchronous and slow. Only use it if it returns in under 20 s; otherwise use `claude_agent`.
+
+**Done when:** the card shows a named council member with contact details plus 4+ specific actions, `Claude ran N Tavily calls`, in under 40 s.
+
+### Lane 4: Map, verdict & demo · `neighborhood.py`, `static/index.html`, `app/main.py`
+*You own what the judges see. Stop adding features at 2:15.*
+
+**Must**
+1. **Map legend + layer toggles** (crime / 311 / portfolio / footprint) with `L.control.layers`. Give each `kind` its
+   own colour. Unknown kinds fall back to grey, so other lanes can add kinds safely.
+2. **Verdict banner:** grade, headline and reasons (`/api/verdict` already exists), then a **"Who to call"** list built
+   from every result's `actions` (mostly lane 3's). Colour the building footprint by grade.
+3. **Loading state:** show "Claude is searching…" on agent cards while they wait (they take 20–40 s).
+
+**Should**
+4. Live block news: `claude_agent` with `web_search` (topic `news`, time_range `month`) for the address and block, as flags.
+5. Subway stations within 500 m as map points.
+6. **Demo:** owns the script and recording (below). Before recording, start the server with
+   `DEMO_CACHE=1 uv run uvicorn app.main:app --port 8000` and run the demo address once, so the recorded run is instant.
+
+**Done when:** a full run on the demo address shows every card, the map with legend, and a verdict with "Who to call".
+
+---
+
+## 5. Merge checklist (Utsav, after each PR)
+```bash
+gh pr list ; gh pr merge <n> --merge          # or merge in the GitHub UI
+git pull origin main
+uv run python scripts/try.py all "1520 Sedgwick Ave Bronx"   # every lane ✅
+```
+If a merged lane breaks `all`, revert just that PR (`git revert -m 1 <merge-sha>`). Its stub comes back and the demo is safe.
+
+## 6. Timeline (hard stop 3:15)
 | Time | What |
 |---|---|
-| 1:00 | Lanes assigned; everyone runs the app locally with keys |
-| 1:00–2:15 | Build the **Must** items. Merge to `main` small and often (each lane touches only its own file) |
-| 2:15 | **Feature freeze.** Only bug fixes after this |
-| 2:15–2:30 | Pick the demo building; dry-run twice; time it |
-| 2:30–2:50 | Record (screen + voice, under 2:00) |
-| by 3:00 | Submit (15 minutes of buffer) |
+| 1:10 | Everyone set up; `try.py all` is green on your machine |
+| 1:45 | **First PR from every lane merged** (the Must items) |
+| 2:15 | **Feature freeze.** Last merges; bug fixes only |
+| 2:15–2:30 | Pick the demo building (a judge-proof backup: 1520 Sedgwick Ave Bronx); dry-run twice and time it |
+| 2:30–2:50 | Record the demo (screen + voice, ≤ 2:00) |
+| ≤ 3:00 | Submit (15 minutes of buffer) |
 
-## Demo script (≤ 2:00)
+## 7. Demo script (≤ 2:00)
+1. **0:00 Hook.** "It's December, and you're about to sign a lease. Will this place have heat? The city already knows:
+   it's in HPD's records, spread across a dozen agencies. Nobody reads them."
+2. **0:15 Run it.** Type the address. Cards fill in, and the map draws the building and the dots around it.
+3. **0:40 Decode.** Read 2 plain-English violations and the heat trend. Open the landlord card: "the LLC traces to N
+   buildings with M hazardous violations." Expand "Claude ran 6 Tavily calls" for a second.
+4. **1:15 Who to call.** The grade, then: "Call Council Member X," "Call 311 for an HPD heat inspection," "free
+   lawyers through Right to Counsel."
+5. **1:45 Close.** "City Hall, decoded. Every flag links to the public record."
 
-1. **0:00–0:15. Hook:** "It's December. You're about to sign a lease. Will this place have heat? The city already
-   knows: it's in HPD's records. Nobody reads them."
-2. **0:15–0:45. Run it:** type the address. Cards fill in live; the map draws the building footprint and the crime/311 dots.
-3. **0:45–1:15. Decode:** "74 hazardous violations. In plain English: no heat, mold, broken locks. 17 heat
-   complaints this year, up from last winter." Open the landlord card: "the LLC traces to a company with N buildings."
-   Expand "Claude ran 6 Tavily calls" for one second.
-4. **1:15–1:45. Who to call:** the grade, then the actions: your council member's phone number, how to file a heat
-   complaint, free legal aid nearby.
-5. **1:45–2:00. Close:** "City Hall, decoded. Every flag links to the public record."
-
-## Risks and fixes
-- **Agent lanes take 20–40 s.** All lanes already run in parallel. Cap `max_turns` at 4. Pre-run the demo address before recording.
-- **A lane errors live.** Its card shows the error and the others continue. Re-record rather than explain.
-- **Defamation:** facts with sources only, no labels.
-- **Rate limits on Open Data:** set `NYC_OPENDATA_APP_TOKEN` (free).
+## 8. Data sources (checked live 2026-12-12)
+See the README table. Key joins: GeoSearch gives `bbl` and `bin`. HPD violations use `boroid`, `block` and `lot`
+(unpadded); most other datasets use `bbl` or `bin`. NYPD uses `within_circle(lat_lon, lat, lon, metres)` and 311 uses
+`within_circle(location, …)`. Every value Socrata returns is a string, so cast with `int(float(x))`.
