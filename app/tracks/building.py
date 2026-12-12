@@ -77,10 +77,11 @@ async def _plain_english(rows: list[dict]) -> list[dict]:
     system = (
         "You translate NYC HPD housing violations into plain English for a prospective tenant. "
         "Group similar violations (e.g. heat/hot water, mold/leaks, pests, windows/doors, fire safety) into 3 to 5 flags. "
-        "Each flag is one sentence: what is wrong, how many times / since when, and what it means for a tenant, "
-        "e.g. 'No heat or hot water reported 3 times since October (Class C: landlord must fix within 24 hours)'. "
-        "Class C = immediately hazardous (fix within 24 hours for heat/hot water, otherwise 21 days), "
-        "Class B = hazardous (30 days). Use only the facts given; do not invent counts. "
+        "Each flag is one sentence: what is wrong, the most recent date, and what it means for a tenant, "
+        "e.g. 'No heat or hot water, most recently cited Dec 7 (Class C: immediately hazardous)'. "
+        "Class C = immediately hazardous; Class B = hazardous. Do NOT state repair deadlines and do NOT count "
+        "occurrences (the totals are shown separately). Describe only conditions the text clearly states; "
+        "if a description is truncated or vague, say 'a nuisance violation' rather than guessing. "
         'Return JSON: {"flags": [{"level": "red"|"amber", "text": "..."}]}. Use red for Class C, amber for Class B only.')
     out = await asyncio.wait_for(claude_json(system, "Open violations (latest first):\n" + lines, 1200), 40)
     flags = []
@@ -109,14 +110,14 @@ async def run(place: Place, req) -> dict:
         _q(VIOLATIONS, hedge=hg, where=f"{bbl_where} AND violationstatus='Open'",
              select="class, count(*) as n", group="class"),
         _q(COMPLAINTS, hedge=hg, where=f"bbl='{place.bbl}' AND received_date > '{since}'",
-             select="major_category, count(*) as n", group="major_category", order="n DESC"),
+             select="major_category, count(distinct complaint_id) as n", group="major_category", order="n DESC"),
         _q(PLUTO, hedge=hg, where=f"bbl='{place.bbl}'", limit=1, select="bldgclass, numfloors, yearbuilt, unitsres, ownername"),
         # Quick mode (ranking 10 listings in parallel) skips the extras to stay under ~3 s.
         _q(COMPLAINTS, hedge=hg, where=f"bbl='{place.bbl}' AND major_category='HEAT/HOT WATER' AND received_date > '{since_w}'",
-             select="date_extract_y(received_date) as y, date_extract_m(received_date) as m, count(*) as n",
+             select="date_extract_y(received_date) as y, date_extract_m(received_date) as m, count(distinct complaint_id) as n",
              group="y, m", limit=100) if full else none(),
         _q(VIOLATIONS, hedge=hg, where=f"{open_bc} AND inspectiondate > '{since30}'", select="count(*) as n"),
-        _q(COMPLAINTS, hedge=hg, where=f"bbl='{place.bbl}' AND received_date > '{since30}'", select="count(*) as n"),
+        _q(COMPLAINTS, hedge=hg, where=f"bbl='{place.bbl}' AND received_date > '{since30}'", select="count(distinct complaint_id) as n"),
         _q(LITIGATION, hedge=hg, where=f"bbl='{place.bbl}'", order="caseopendate DESC", limit=20) if full else none(),
         _q(BEDBUGS, hedge=hg, where=f"bbl='{place.bbl}'", order="filing_date DESC", limit=3) if full else none(),
         _q(EVICTIONS, hedge=hg, where=f"bbl='{place.bbl}' AND executed_date > '{since}'", select="count(*) as n") if full else none(),
@@ -200,8 +201,9 @@ async def run(place: Place, req) -> dict:
         flags.append(flag("amber", f"{evictions} residential eviction(s) executed here in 12 months", dataset_url(EVICTIONS)))
 
     year, units = _n(p.get("yearbuilt")), _n(p.get("unitsres"))
-    if year and year < 1974 and units >= 6:
-        flags.append(flag("green", f"Built {year} with {units} units: likely rent-stabilized. Ask for the DHCR rent history.", dataset_url(PLUTO)))
+    coop_condo = str(p.get("bldgclass") or "").upper().startswith(("D4", "C6", "C8", "R"))
+    if year and year < 1974 and units >= 6 and not coop_condo:
+        flags.append(flag("green", f"Built {year} with {units} units: may be rent-stabilized. Ask for the DHCR rent history.", dataset_url(PLUTO)))
 
     # Accessibility
     bclass = (p.get("bldgclass") or "").upper()
@@ -234,16 +236,17 @@ async def run(place: Place, req) -> dict:
         access = 50
     access = max(0, min(100, access))
 
-    if not flags:
+    hpd_down = isinstance(viol, Exception) or isinstance(comp, Exception)
+    if not flags and not hpd_down:
         flags.append(flag("green", "No open HPD violations or complaints found", dataset_url(VIOLATIONS)))
 
     stats = [
-        {"label": "Open Class C", "value": c, "note": "immediately hazardous"},
-        {"label": "Open Class B", "value": b, "note": "hazardous"},
-        {"label": "Heat complaints (12 mo)", "value": heat,
+        {"label": "Open Class C", "value": "?" if isinstance(viol, Exception) else c, "note": "immediately hazardous"},
+        {"label": "Open Class B", "value": "?" if isinstance(viol, Exception) else b, "note": "hazardous"},
+        {"label": "Heat complaints (12 mo)", "value": "?" if isinstance(comp, Exception) else heat,
          "note": ("by winter: " + " → ".join(str(v) for _, v in winters)) if winters else "HPD complaints"},
         {"label": "Elevator", "value": "Yes" if elevator else "Walk-up" if elevator is False else "Unknown",
-         "note": f"building class {bclass}" if bclass else ""},
+         "note": "from the city's building records" if bclass else ""},
         {"label": "Floors", "value": floors or "?", "note": ""},
     ]
     if new_viol or new_comp:
@@ -251,15 +254,21 @@ async def run(place: Place, req) -> dict:
                       "note": f"{new_viol} violations, {new_comp} complaints"})
 
     maintenance = max(0, min(100, score))
-    if isinstance(viol, Exception) or isinstance(comp, Exception):
-        # Open data was too slow or down: don't pretend the building is clean.
-        maintenance = 50
-        flags.append(flag("amber", "HPD open-data lookup timed out; maintenance score is a neutral estimate", dataset_url(VIOLATIONS)))
+    scores = {"accessibility": access}
+    if hpd_down:
+        # Open data was too slow or down: don't pretend the building is clean, and leave
+        # maintenance out of the fit instead of counting a made-up number.
+        maintenance = None
+        flags.append(flag("amber", "HPD records didn't load right now, so upkeep isn't scored. Try again in a minute.", dataset_url(VIOLATIONS)))
+        summary = "HPD records didn't load right now."
+    else:
+        scores["maintenance"] = maintenance
+        summary = f"{sum(open_by_class.values())} open violations, {sum(complaints.values())} complaints in 12 months."
     return result(
         "building", "Building health", score=maintenance,
-        summary=f"{sum(open_by_class.values())} open violations, {sum(complaints.values())} complaints in 12 months.",
+        summary=summary,
         flags=flags, stats=stats,
-        scores={"maintenance": maintenance, "accessibility": access},
+        scores=scores,
         data={"open_violations_by_class": open_by_class, "complaints_12mo": complaints,
               "heat_by_winter": dict(winters), "new_30d": {"violations": new_viol, "complaints": new_comp},
               "elevator": elevator, "floors": floors or None, "elevator_complaints_12mo": elev_complaints,

@@ -38,7 +38,7 @@ async def api_find(sreq: SearchRequest):
         return {"neighborhoods": hoods, "listings": listings, "trace": trace}
     except Exception as e:
         traceback.print_exc()
-        return {"neighborhoods": [], "listings": [], "trace": [], "error": f"{type(e).__name__}: {e}"}
+        return {"neighborhoods": [], "listings": [], "trace": [], "error": "The listing search didn't finish. Try again."}
 
 
 class ScoreBody(BaseModel):
@@ -50,7 +50,8 @@ async def _quick(name, place, req):
     try:
         return await asyncio.wait_for(TRACKS[name](place, req), 20)
     except Exception as e:
-        out = result(name, name.title(), summary=f"{type(e).__name__}: {e}")
+        traceback.print_exc()
+        out = result(name, name.title(), summary="This check didn't finish.")
         out["error"] = True
         return out
 
@@ -61,7 +62,7 @@ async def api_score(body: ScoreBody):
     try:
         place = await geocode(l["address"])
     except Exception as e:
-        return {**l, "error": f"couldn't locate address: {e}"}
+        return {**l, "error": "Couldn't confirm this address on the map"}
     req = sreq.check(place.label, rent=l.get("rent"), quick=True)
     results = await asyncio.gather(*[_quick(n, place, req) for n in QUICK_TRACKS])
     rs = rent_score(l.get("rent"), sreq.budget)
@@ -69,7 +70,7 @@ async def api_score(body: ScoreBody):
         results.append(result("listing", "Rent", score=rs, scores={"rent": rs}))
     fit = fit_score(results, sreq.priorities)
     top_flags = [f for r in results for f in r.get("flags", []) if f["level"] in ("red", "green")][:6]
-    return {**l, "place": place.dict(), "fit": fit["fit"], "by_priority": fit["by_priority"],
+    return {**l, "place": place.dict(), "fit": fit["fit"], "by_priority": fit["by_priority"], "missing": fit["missing"],
             "flags": top_flags,
             "stats": [s for r in results for s in r.get("stats", [])][:8],
             "points": [p for r in results for p in r.get("points", []) if p.get("kind") in ("subway", "work")][:6]}

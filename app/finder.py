@@ -24,8 +24,8 @@ FIND_SYSTEM = """You find REAL apartment listings in NYC for a renter. Use web_s
 include_domains set to listing sites to find individual listings (not search pages) in the given
 neighborhoods at or under the budget, then read_pages if you need the address or price.
 NEVER invent a listing: every listing must come from a page you saw, with its exact URL.
-Only include listings with a street address or cross streets, and a monthly rent.
-Return {"listings": [{"address": "street address or 'X St & Y Ave', with borough", "rent": int,
+Only include listings with an exact street address (house number and street) and a monthly rent.
+Return {"listings": [{"address": "house number, street, borough (e.g. '44-09 25th Ave, Queens')", "rent": int,
  "bedrooms": int|null, "url": str, "title": str, "neighborhood": str, "source": "domain"}]}"""
 
 

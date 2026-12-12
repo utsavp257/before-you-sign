@@ -132,11 +132,24 @@ async def geocode(address: str) -> Place:
         raise ValueError(f"Couldn't find {address!r} in NYC")
     f = feats[0]
     p = f["properties"]
+    # GeoSearch always returns its best fuzzy guess with the same confidence, right or wrong
+    # ("1010 Grand Concourse" -> "206 Grand Concourse"). If the input starts with a house
+    # number, the match must have exactly that number, or we'd report on the wrong building.
+    want = re.match(r"\s*(\d+(?:\s*-\s*\d+)?[A-Za-z]?)\b", address)
+    norm = lambda x: re.sub(r"[\s-]", "", str(x or "")).upper()
+    if want and norm(want.group(1)) != norm(p.get("housenumber")):
+        raise ValueError(f"Couldn't confirm {address!r}: the closest NYC match is {p.get('label')}")
+    named = [b for b in ("Manhattan", "Brooklyn", "Bronx", "Queens", "Staten Island") if b.lower() in address.lower()]
+    if named and p.get("borough") and p["borough"] not in named:
+        raise ValueError(f"Couldn't confirm {address!r}: the closest NYC match is {p.get('label')} ({p['borough']})")
     pad = p.get("addendum", {}).get("pad", {})
     lon, lat = f["geometry"]["coordinates"]
+    bin_ = pad.get("bin", "")
+    if not bin_ or bin_[1:] == "000000":   # 1000000..5000000 are placeholders shared by many lots
+        bin_ = ""
     return Place(
         label=p["label"], lat=lat, lon=lon,
-        bbl=pad.get("bbl", ""), bin=pad.get("bin", ""),
+        bbl=pad.get("bbl", ""), bin=bin_,
         house_number=p.get("housenumber", ""), street=p.get("street", ""),
         borough=p.get("borough", ""),
     )
@@ -150,9 +163,20 @@ async def soql(dataset: str, **params) -> list[dict]:
     if tok := os.getenv("NYC_OPENDATA_APP_TOKEN"):
         headers["X-App-Token"] = tok
     q = {f"${k}": v for k, v in params.items()}
-    r = await http.get(f"{SOCRATA}/{dataset}.json", params=q, headers=headers)
-    r.raise_for_status()
-    return r.json()
+    import asyncio
+    for attempt in range(3):   # NYC Open Data throws 429/5xx under load: retry twice with backoff
+        try:
+            r = await http.get(f"{SOCRATA}/{dataset}.json", params=q, headers=headers)
+        except httpx.TransportError:
+            if attempt == 2:
+                raise
+            await asyncio.sleep(0.5 * (attempt + 1))
+            continue
+        if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+            await asyncio.sleep(0.5 * (attempt + 1))
+            continue
+        r.raise_for_status()
+        return r.json()
 
 
 def dataset_url(dataset: str) -> str:
@@ -286,7 +310,8 @@ def fit_score(results: list[dict], priorities: dict[str, int]) -> dict:
     by = {k: {"score": round(sum(v) / len(v)), "weight": int(priorities.get(k, 3))} for k, v in pooled.items()}
     total_w = sum(x["weight"] for x in by.values())
     fit = round(sum(x["score"] * x["weight"] for x in by.values()) / total_w) if total_w else None
-    return {"fit": fit, "by_priority": by}
+    missing = [k for k in PRIORITIES if k not in by and int(priorities.get(k, 3)) > 0]
+    return {"fit": fit, "by_priority": by, "missing": missing}
 
 
 # ---------- contract check (scripts/try.py runs this; run it before you push) ----------
@@ -360,8 +385,9 @@ async def _cli(system: str, prompt: str, timeout: float = 60) -> str:
         cwd=_tempfile.gettempdir())
     try:
         out, err = await _asyncio.wait_for(proc.communicate(prompt.encode()), timeout)
-    except _asyncio.TimeoutError:
-        proc.kill()
+    except BaseException:          # includes CancelledError from an outer timeout: never orphan claude -p
+        if proc.returncode is None:
+            proc.kill()
         raise
     if proc.returncode != 0:
         raise RuntimeError(f"claude CLI failed: {(err or out).decode()[:200]}")
@@ -379,6 +405,37 @@ Each turn, reply with EXACTLY ONE JSON object, nothing else:
   when done:     {"final": <your answer JSON>}"""
 
 
+_INVOKE = re.compile(r'<invoke name="([^"]+)">(.*?)</invoke>', re.S)
+_PARAM = re.compile(r'<parameter name="([^"]+)">(.*?)</parameter>', re.S)
+
+
+def _parse_reply(text: str) -> dict:
+    """The model sometimes answers in tool-call markup instead of our JSON protocol; accept both."""
+    try:
+        return _extract_json(text)
+    except (ValueError, json.JSONDecodeError):
+        calls = []
+        for name, body in _INVOKE.findall(text):
+            args = {}
+            for k, v in _PARAM.findall(body):
+                v = v.strip()
+                try:
+                    args[k] = json.loads(v)
+                except json.JSONDecodeError:
+                    args[k] = v
+            calls.append({"name": name, "input": args})
+        if calls:
+            return {"tools": calls}
+        raise
+
+
+async def _cli_ask(sys_prompt: str, prompt: str) -> dict:
+    try:
+        return _parse_reply(await _cli(sys_prompt, prompt))
+    except (ValueError, json.JSONDecodeError):   # one retry with a firmer instruction
+        return _parse_reply(await _cli(sys_prompt, prompt + "\n\nReply with ONE JSON object only, nothing else."))
+
+
 async def _cli_agent(system: str, user: str, max_turns: int = 4, max_tokens: int = 0) -> tuple[dict, list[dict]]:
     trace: list[dict] = []
     history = ""
@@ -387,7 +444,7 @@ async def _cli_agent(system: str, user: str, max_turns: int = 4, max_tokens: int
         last = turn == max_turns - 1
         prompt = (user + ("\n\n# Tool results so far\n" + history if history else "")
                   + ("\n\nNo more tools: reply now with {\"final\": ...}." if last else ""))
-        reply = _extract_json(await _cli(sys_prompt, prompt))
+        reply = await _cli_ask(sys_prompt, prompt)
         if "final" in reply or last:
             final = reply.get("final", reply)
             return (final if isinstance(final, dict) else {}), trace
@@ -406,7 +463,10 @@ async def _cli_agent(system: str, user: str, max_turns: int = 4, max_tokens: int
 async def claude_json(system: str, user: str, max_tokens: int = 2000) -> dict:
     """One-shot: ask Claude for a single JSON object and parse it."""
     if _backend() == "cli":
-        return _extract_json(await _cli(system + JSON_NOTE, user))
+        try:
+            return _extract_json(await _cli(system + JSON_NOTE, user))
+        except (ValueError, json.JSONDecodeError):
+            return _extract_json(await _cli(system + JSON_NOTE, user + "\n\nReply with ONE JSON object only."))
     return await _api_json(system, user, max_tokens)
 
 

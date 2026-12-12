@@ -33,7 +33,12 @@
                 justify-content:center; font-size:15px; }
   #who-am-i { color:#c9ccd1; font-size:14px; flex:1; min-width:200px; }
   #who-am-i strong { color:#fff; font-weight:600; }
-  .personas { display:flex; gap:6px; flex-wrap:wrap; }
+  .personas { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .rank-for { color:#c9ccd1; font-size:13px; margin-right:2px; white-space:nowrap; flex:none; }
+  #r-title:focus { outline:none; }
+  .partial { display:block; margin-top:6px; color:var(--soft); font-size:11.5px; }
+  .explain { margin:0; padding:10px 0 12px; border-bottom:1px solid var(--rule); color:var(--soft); font-size:13px; }
+  #add-err { margin-top:6px; min-height:0; }
   .persona { background:transparent; color:#fff; border:1px solid #4a4d52; border-radius:99px; padding:5px 12px; font-size:13px; }
   .persona[aria-pressed="true"] { background:#fff; color:#000; border-color:#fff; }
   .barbtn { background:transparent; color:#fff; border:0; font-size:14px; text-decoration:underline; text-underline-offset:3px; padding:4px 2px; }
@@ -172,6 +177,8 @@
     #report.open { transform:none; }
     .bars { grid-template-columns:repeat(3,minmax(0,1fr)); }
     #who-am-i { order:3; flex-basis:100%; }
+    .personas { flex-wrap:nowrap; overflow-x:auto; max-width:100%; flex-basis:100%; order:4; }
+    .persona { white-space:nowrap; flex:none; }
   }
 </style>
 </head>
@@ -201,12 +208,13 @@
       <input type="text" id="add-url" placeholder="Listing link" aria-label="Listing link">
     </div>
     <button class="primary" id="add-btn" style="width:100%;margin-top:8px">Check this home</button>
+    <p class="error" id="add-err" role="alert"></p>
   </details>
 </aside>
 
 <aside id="report" aria-label="Everything we know about this home" aria-hidden="true">
   <div class="head">
-    <div><h2 id="r-title"></h2><div class="meta" id="r-meta"></div></div>
+    <div><h2 id="r-title" tabindex="-1"></h2><div class="meta" id="r-meta"></div></div>
     <button class="closer" id="r-close" aria-label="Close report">✕</button>
   </div>
   <div class="scroll" id="r-body"></div>
@@ -244,6 +252,11 @@ let homes = [];
 let found = null;        // { neighborhoods, trace }
 let current = null;      // the home whose report is open
 let runId = 0;
+let openId = 0;          // per-open token for the report
+let openerEl = null, openerIdx = null;
+const TRACK_TITLES = { building:'The building', landlord:'Landlord and management', rights:'Who to call and your rights',
+                       listing:'Rent and the listing', commute:'Commute and getting around', neighborhood:'The block' };
+$('report').inert = true;
 
 // ---------- map ----------
 const map = L.map('map', { zoomControl:false, attributionControl:true, maxZoom:16 }).setView([40.735, -73.95], 12);
@@ -325,10 +338,12 @@ function renderStep() {
     if (step === 0 && !profile.name.trim()) { $('o-err').textContent = 'Add your name to continue.'; return $('o-name').focus(); }
     if (step === 1 && !(+profile.budget >= 500)) { $('o-err').textContent = 'Enter a monthly budget of at least $500.'; return $('o-budget').focus(); }
     if (step < 2) { step++; renderStep(); return; }
-    $('onboarding').hidden = true; store.set('bys.profile', profile); startSearch(false);
+    $('onboarding').hidden = true; store.set('bys.profile', profile); startSearch(true);
   };
   const first = $('ob').querySelector('input, button.toggle'); if (first) first.focus();
 }
+$('ob').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing && !e.target.closest('button') && $('o-next')) { e.preventDefault(); $('o-next').click(); } });
 function readStep() {
   const v = id => $(id) ? $(id).value : undefined;
   if (step === 0) { profile.name = v('o-name').trim(); profile.email = v('o-email').trim(); }
@@ -341,10 +356,10 @@ function renderSignbar() {
   $('signbar').hidden = false; $('board').hidden = false;
   const beds = profile.beds === '' ? '' : profile.beds === '0' ? ', studio' : `, ${profile.beds} BR`;
   $('who-am-i').innerHTML = `<strong>${esc(profile.name)}</strong>, up to ${money(profile.budget)}${beds}${profile.work ? `, works at ${esc(profile.work.split(',')[0])}` : ''}`;
-  $('personas').innerHTML = Object.keys(PERSONAS).map(n =>
+  $('personas').innerHTML = '<span class="rank-for">Rank for</span>' + Object.keys(PERSONAS).map(n =>
     `<button class="persona" data-p="${esc(n)}" aria-pressed="${profile.persona === n}">${esc(n)}</button>`).join('');
   $('personas').querySelectorAll('[data-p]').forEach(b => b.onclick = () => {
-    applyPersona(b.dataset.p); store.set('bys.profile', profile); renderSignbar(); rescore(); });
+    applyPersona(b.dataset.p); store.set('bys.profile', profile); renderSignbar(); closeReport(); rescore(); });
 }
 
 // ---------- search, then score every home ----------
@@ -360,7 +375,7 @@ async function startSearch(useCache) {
           if (r.error) throw new Error(r.error);
           found = { neighborhoods:r.neighborhoods, trace:r.trace }; homes = r.listings.map(l => ({ ...l }));
           store.set('bys.find', { key, found, listings:r.listings }); }
-    catch (e) { $('progress').textContent = `The listing search didn't finish (${e.message}). Add a listing below to check it.`; return; }
+    catch (e) { console.warn('find failed', e); $('progress').textContent = "The listing search didn't finish. Try again, or add a listing below."; return; }
     finally { $('again-btn').disabled = false; }
   }
   $('areas').innerHTML = (found.neighborhoods || []).map(h => `<span class="area" title="${esc(h.why)}">${esc(h.name)}</span>`).join('');
@@ -372,18 +387,18 @@ async function rescore() {
   const id = ++runId;
   if (!homes.length) { $('progress').textContent = 'No listings came back. Add one below, or search again with a higher budget.'; renderStations(); return; }
   const calls = found?.trace?.length;
-  $('progress').textContent = `Checking ${homes.length} homes against city records${calls ? ` (Claude made ${calls} web searches to find them)` : ''}.`;
-  homes.forEach(h => { h.fit = undefined; h.fresh = true; }); drawHomes(); renderStations();
+  $('progress').textContent = `Checking ${homes.length} homes against city records${calls ? ` (Claude made ${calls} Tavily calls to find them)` : ''}.`;
+  homes.forEach(h => { h.fit = undefined; h.fresh = true; h.error = null; h.missing = null; }); drawHomes(); renderStations();
   const sreq = searchRequest();
   await Promise.all(homes.map(h => post('/api/score', { sreq, listing: listingOf(h) })
     .then(r => { if (id !== runId) return; Object.assign(h, r); drawHomes(); renderStations(); })
-    .catch(e => { h.error = e.message; renderStations(); })));
+    .catch(e => { if (id !== runId) return; console.warn('score failed', e); h.error = true; renderStations(); })));
   if (id !== runId) return;
   const placed = homes.filter(h => h.place);
   $('board-title').textContent = `${placed.length} homes, best match first`;
-  $('progress').textContent = `Ranked for ${profile.persona ? profile.persona.toLowerCase() : 'your priorities'}${calls ? `. Claude made ${calls} web searches to find them` : ''}. Pick a home to see everything the city knows about it.`;
+  $('progress').textContent = `Ranked for ${profile.persona ? profile.persona.toLowerCase() : 'your priorities'}${calls ? `. Claude made ${calls} Tavily calls to find them` : ''}. Pick a home to see everything the city knows about it.`;
   if (placed.length && !current) map.fitBounds(placed.map(h => [h.place.lat, h.place.lon]).concat(workMarker ? [workMarker.getLatLng()] : []),
-    { paddingTopLeft:[370, 90], paddingBottomRight:[60, 60] });
+    { paddingTopLeft: window.innerWidth <= 900 ? [20, $('signbar').offsetHeight + 10] : [370, 90], paddingBottomRight:[60, 60] });
   if (current) renderMatch(current);
 }
 const listingOf = h => ({ address:h.address, rent:h.rent, bedrooms:h.bedrooms, url:h.url, title:h.title, neighborhood:h.neighborhood, source:h.source });
@@ -409,45 +424,67 @@ function renderStations() {
   const order = homes.map((h, i) => ({ h, i })).sort((a, b) => (b.h.fit ?? -1) - (a.h.fit ?? -1));
   $('stations').innerHTML = order.length ? order.map(({ h, i }) => `<li><button data-i="${i}" aria-current="${current === h}">
       <span class="bullet small ${band(h.fit)}" aria-label="match ${h.fit ?? 'pending'}">${h.fit ?? (h.error ? '!' : '…')}</span>
-      <span><span class="addr">${esc(h.address)}</span><br><span class="sub">${money(h.rent)}${h.bedrooms != null ? `, ${h.bedrooms === 0 ? 'studio' : h.bedrooms + ' BR'}` : ''}${h.neighborhood ? `, ${esc(h.neighborhood)}` : ''}${h.error ? `. ${esc(h.error)}` : ''}</span></span>
+      <span><span class="addr">${esc(h.address)}</span><br><span class="sub">${money(h.rent)}${h.bedrooms != null ? `, ${h.bedrooms === 0 ? 'studio' : h.bedrooms + ' BR'}` : ''}${h.neighborhood ? `, ${esc(h.neighborhood)}` : ''}${h.error ? '. Couldn\'t check this one' : ''}</span></span>
     </button></li>`).join('') : '<li class="empty">Homes appear here as we find them.</li>';
   $('stations').querySelectorAll('button[data-i]').forEach(b => b.onclick = () => openReport(+b.dataset.i));
 }
 
-$('add-btn').onclick = async () => {
+async function addListing() {
+  const btn = $('add-btn'); if (btn.disabled) return;
   const address = $('add-addr').value.trim(); if (!address) return $('add-addr').focus();
-  const l = { address, rent: $('add-rent').value ? +$('add-rent').value : null, url: $('add-url').value.trim(), title: address, source:'Added by you', fresh:true };
+  const vals = ['add-addr','add-rent','add-url'].map(id => $(id).value);
+  const l = { address, rent: $('add-rent').value ? +$('add-rent').value : null, url: $('add-url').value.trim(), title: address, source:'', fresh:true };
+  $('add-err').textContent = ''; btn.disabled = true;
   homes.push(l); ['add-addr','add-rent','add-url'].forEach(id => $(id).value = ''); renderStations();
   try { Object.assign(l, await post('/api/score', { sreq: searchRequest(), listing: listingOf(l) })); }
-  catch (e) { l.error = e.message; }
+  catch (e) { console.warn('add listing failed', e); l.error = true; }
+  btn.disabled = false;
+  if (!l.place && !l.error) {
+    homes.splice(homes.indexOf(l), 1);
+    ['add-addr','add-rent','add-url'].forEach((id, k) => $(id).value = vals[k]);
+    $('add-err').textContent = "Couldn't place this address on the map. Check the number and borough.";
+    $('add-addr').focus();
+  }
   drawHomes(); renderStations(); if (l.place) map.panTo([l.place.lat, l.place.lon]);
-};
+}
+$('add-btn').onclick = addListing;
+['add-addr','add-rent','add-url'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addListing(); } }));
 
 // ---------- the report ----------
 function closeReport() {
-  $('report').classList.remove('open'); $('report').setAttribute('aria-hidden', 'true');
+  const wasOpen = current != null; openId++;
+  $('report').classList.remove('open'); $('report').setAttribute('aria-hidden', 'true'); $('report').inert = true;
   detailLayer.clearLayers(); $('legend').hidden = true; current = null; drawHomes(); renderStations();
+  if (wasOpen) { const t = openerEl && openerEl.isConnected ? openerEl : $('stations').querySelector(`button[data-i="${openerIdx}"]`);
+    if (t) t.focus({ preventScroll:true }); }
+  openerEl = null; openerIdx = null;
 }
 $('r-close').onclick = closeReport;
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && current) closeReport(); });
 
 function renderMatch(h) {
   const el = $('r-match'); if (!el) return;
+  const by = h.by_priority || {};
+  const missing = Array.isArray(h.missing) ? h.missing.map(m => typeof m === 'string' ? m : (m && (m.key || m.priority || m.name))) : [];
+  const gap = k => missing.includes(k) || (by[k] == null || by[k].score == null);
+  const partial = h.fit != null && (missing.length > 0 || PRI.some(([k]) => (profile.priorities[k] ?? 3) > 0 && gap(k)));
   el.innerHTML = `<span class="bullet ${band(h.fit)}">${h.fit ?? '–'}</span>
-    <div><p>Match for ${profile.persona ? 'a ' + esc(profile.persona.toLowerCase()) : esc(profile.name)}, out of 100</p>
-    <div class="bars">${PRI.map(([k, l]) => { const v = (h.by_priority || {})[k];
-      return `<div>${l}<b>${v ? v.score : '–'}</b><div class="meter"><i style="width:${v ? v.score : 0}%;background:${bandColor(v && v.score)}"></i></div><small>${WEIGHT_WORDS[profile.priorities[k] ?? 3]}</small></div>`; }).join('')}</div></div>`;
+    <div><p>How well it fits your priorities, out of 100</p>
+    <div class="bars">${PRI.map(([k, l]) => { const v = missing.includes(k) ? null : by[k]; const ok = v && v.score != null;
+      return `<div>${l}<b>${ok ? v.score : 'n/a'}</b><div class="meter"><i style="width:${ok ? v.score : 0}%;background:${bandColor(ok ? v.score : null)}"></i></div><small>You: ${WEIGHT_WORDS[profile.priorities[k] ?? 3]}</small></div>`; }).join('')}</div>
+    ${partial ? `<small class="partial">Some data didn't load; the match uses what did.</small>` : ''}</div>`;
 }
 
 function lane(r) {
   const figures = (r.stats || []).length ? `<div class="figures">${r.stats.map(s =>
     `<div class="figure"><b>${esc(s.value)}</b><span>${esc(s.label)}${s.note ? `, ${esc(s.note)}` : ''}</span></div>`).join('')}</div>` : '';
-  const findings = (r.flags || []).map(f => `<div class="finding"><i class="${esc(f.level)}" aria-label="${esc(f.level)}"></i>
+  const findings = (r.flags || []).filter(f => !/<invoke|<parameter|no JSON|Traceback/i.test(String(f.text))).map(f => `<div class="finding"><i class="${esc(f.level)}" aria-label="${esc(f.level)}"></i>
     <div>${esc(f.text)}${f.source ? `<a href="${esc(f.source)}" target="_blank" rel="noopener">Source</a>` : ''}</div></div>`).join('');
-  const trace = (r.trace || []).length ? `<details class="more"><summary>Claude made ${r.trace.length} web searches for this</summary><ul>${
+  const trace = (r.trace || []).length ? `<details class="more"><summary>Claude made ${r.trace.length} Tavily calls for this</summary><ul>${
     r.trace.map(t => `<li>${t.tool === 'read_pages' ? 'Read' : 'Searched'}: ${esc(t.input.query || (t.input.urls || []).join(', '))}</li>`).join('')}</ul></details>` : '';
+  const summary = (r.actions || []).length && /\d+\s+things?\s+you\s+can\s+do/i.test(r.summary || '') ? 'See Who to call above.' : r.summary;
   return `<h3><span>${esc(r.title)}</span>${r.score != null ? `<span class="bullet ${band(r.score)}" aria-label="score ${r.score}">${r.score}</span>` : ''}</h3>
-    <p class="summary">${esc(r.summary)}</p>${figures}${findings}${trace}
+    <p class="summary">${esc(summary)}</p>${figures}${findings}${trace}
     <details class="more"><summary>Raw records</summary><pre>${esc(JSON.stringify(r.data, null, 2))}</pre></details>`;
 }
 
@@ -456,42 +493,58 @@ async function openReport(i, byRank) {
     const ranked = homes.filter(x => x.place).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1)); history.replaceState(null, '', ' ');
     i = homes.indexOf(ranked[i]); }
   const h = homes[i]; if (!h || !h.place) return;
-  current = h; drawHomes(); renderStations(); detailLayer.clearLayers();
-  $('report').classList.add('open'); $('report').setAttribute('aria-hidden', 'false');
+  if (current === h) return;
+  const ae = document.activeElement;
+  if (!current) { openerEl = ae && ae !== document.body && !$('report').contains(ae) ? ae : null; openerIdx = i; }
+  const tok = ++openId;
+  current = h; drawHomes(); renderStations(); detailLayer.clearLayers(); $('legend').hidden = true;
+  $('report').inert = false; $('report').classList.add('open'); $('report').setAttribute('aria-hidden', 'false');
   map.flyTo([h.place.lat, h.place.lon], 16, { duration:.6 });
-  if (window.innerWidth > 900) setTimeout(() => map.panBy([Math.min(window.innerWidth * .23, 330), 0], { animate:true }), 650);
+  if (window.innerWidth > 900) setTimeout(() => { if (tok !== openId) return;
+    const dw = Math.min(window.innerWidth * .46, 660); map.panBy([(dw - 344) / 2, 0], { animate:true }); }, 650);
   $('r-title').textContent = h.title && h.title !== h.address ? h.title : h.address;
   $('r-meta').innerHTML = `${esc(h.address)}<br>${money(h.rent)}${h.bedrooms != null ? `, ${h.bedrooms === 0 ? 'studio' : h.bedrooms + ' bedroom'}` : ''}${h.url ? `, <a href="${esc(h.url)}" target="_blank" rel="noopener">see the listing on ${esc(h.source || 'the site')}</a>` : ''}`;
-  const names = (await fetch('/api/tracks').then(r => r.json())).filter(n => n !== 'listing' || h.url || h.rent);
-  const WEB = ['landlord', 'rights', 'listing', 'neighborhood'];
   $('r-body').innerHTML = `<div class="match" id="r-match"></div>
     <div class="verdict" id="r-verdict"><p class="waiting">Claude is reading everything below to grade this home.</p></div>
+    <p class="explain">Match is fit for you. The grade is what the city's records say about the building.</p>
     <div class="who" id="r-who" hidden><h3>Who to call</h3><div id="r-who-list"></div></div>
-    ${names.map(n => `<section class="lane loading" id="l-${n}"><h3>${esc(n[0].toUpperCase() + n.slice(1))}</h3>
-      <p class="summary">${WEB.includes(n) ? 'Claude is searching the web and city records' : 'Reading city records'}</p></section>`).join('')}`;
-  $('r-body').scrollTop = 0; $('r-close').focus();
+    <div id="r-lanes"><p class="waiting">Loading the checks.</p></div>`;
+  $('r-body').scrollTop = 0; $('r-title').focus({ preventScroll:true });
   renderMatch(h);
+  let names;
+  try {
+    const resp = await fetch('/api/tracks'); if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    names = (await resp.json()).filter(n => n !== 'listing' || h.url || h.rent);
+  } catch (e) {
+    console.warn('tracks failed', e);
+    if (tok === openId) $('r-lanes').innerHTML = `<p class="waiting">The checks didn't load. Close this report and open the home again.</p>`;
+    return;
+  }
+  if (tok !== openId) return;
+  const WEB = ['landlord', 'rights', 'listing', 'neighborhood'];
+  $('r-lanes').innerHTML = names.map(n => `<section class="lane loading" id="l-${n}"><h3>${esc(TRACK_TITLES[n] || n)}</h3>
+      <p class="summary">${WEB.includes(n) ? 'Claude is searching the web and city records' : 'Reading city records'}</p></section>`).join('');
   const req = { address:h.place.label, listing_url:h.url || null, rent:h.rent || null, work_address:profile.work || null,
                 budget:+profile.budget, bedrooms: profile.beds === '' ? null : +profile.beds,
                 priorities:profile.priorities, needs:profile.needs, quick:false };
   const done = [];
   const results = await Promise.all(names.map(n => post('/api/track/' + n, { place:h.place, req })
-    .catch(e => ({ track:n, title:n, summary:`This check didn't finish: ${e.message}`, flags:[], error:true }))
+    .catch(e => { console.warn('track failed', n, e); return { track:n, title:TRACK_TITLES[n] || n, summary:"This check didn't finish.", flags:[], error:true }; })
     .then(r => {
-      if (current !== h) return r;
-      const el = $('l-' + n);
+      if (tok !== openId) return r;
+      const el = $('l-' + n); if (!el) return r;
       if (r.skip) el.remove(); else { el.classList.remove('loading'); el.innerHTML = lane(r); }
       done.push(r); drawDetail(r); renderWho(done);
       return r;
     })));
-  if (current !== h) return;
+  if (tok !== openId) return;
   try {
     const v = await post('/api/verdict', { place:h.place, results, priorities:profile.priorities });
-    if (current !== h) return;
-    $('r-verdict').innerHTML = `<div class="placard" aria-label="Grade ${esc(v.grade)}"><div class="letter">${esc(v.grade)}</div><div class="cap">Before You Sign grade</div></div>
+    if (tok !== openId) return;
+    $('r-verdict').innerHTML = `<div class="placard" aria-label="Grade ${esc(v.grade)}"><div class="letter">${esc(v.grade)}</div><div class="cap">City-record grade</div></div>
       <div><h3>${esc(v.headline)}</h3><ul>${(v.top_reasons || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       ${(v.ask_before_signing || []).length ? `<div class="ask"><h4>Ask before you sign</h4><ul>${v.ask_before_signing.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>`;
-  } catch (e) { $('r-verdict').innerHTML = `<p class="waiting">The grade didn't load (${esc(e.message)}). Every finding below still stands.</p>`; }
+  } catch (e) { console.warn('verdict failed', e); if (tok === openId) $('r-verdict').innerHTML = `<p class="waiting">The grade didn't load. Every finding below still stands.</p>`; }
 }
 
 function renderWho(results) {

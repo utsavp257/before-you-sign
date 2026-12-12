@@ -27,7 +27,20 @@ def km(lat1, lon1, lat2, lon2) -> float:
     return 2 * r * math.asin(math.sqrt(math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2))
 
 
+_st_cache: dict[tuple, tuple[float, asyncio.Task]] = {}
+
+
 async def stations_near(lat: float, lon: float, metres: int = 900) -> list[dict]:
+    """Cached 10 min per ~10 m cell; concurrent identical calls share one request."""
+    key = (round(lat, 4), round(lon, 4), metres)
+    hit = _st_cache.get(key)
+    if not hit or time.monotonic() - hit[0] > 600 or (hit[1].done() and hit[1].exception()):
+        hit = (time.monotonic(), asyncio.ensure_future(_stations_near(lat, lon, metres)))
+        _st_cache[key] = hit
+    return await asyncio.shield(hit[1])
+
+
+async def _stations_near(lat: float, lon: float, metres: int = 900) -> list[dict]:
     r = await http.get(STATIONS, params={"$where": f"within_circle(georeference, {lat}, {lon}, {metres})", "$limit": 60})
     r.raise_for_status()
     seen, out = set(), []
@@ -43,12 +56,40 @@ async def stations_near(lat: float, lon: float, metres: int = 900) -> list[dict]
     return sorted(out, key=lambda x: x["walk_min"])[:4]
 
 
+_GBFS_TTL = {"station_information": 600, "station_status": 60}
+_gbfs_cache: dict[str, tuple[float, dict]] = {}
+_gbfs_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _gbfs_fetch(name: str) -> dict:
+    r = await http.get(GBFS + name + ".json")
+    r.raise_for_status()
+    data = r.json()
+    _gbfs_cache[name] = (time.monotonic(), data)
+    return data
+
+
+_gbfs_tasks: dict[str, asyncio.Task] = {}
+
+
+async def _gbfs(name: str) -> dict:
+    """Cached GBFS feed. One shared download runs to completion even if a caller times out,
+    so the next caller finds it cached."""
+    async with _gbfs_locks.setdefault(name, asyncio.Lock()):
+        hit = _gbfs_cache.get(name)
+        if hit and time.monotonic() - hit[0] < _GBFS_TTL[name]:
+            return hit[1]
+        t = _gbfs_tasks.get(name)
+        if not t or t.done():
+            t = _gbfs_tasks[name] = asyncio.ensure_future(_gbfs_fetch(name))
+    return await asyncio.shield(t)
+
+
 async def citibike_near(lat: float, lon: float, n: int = 3) -> list[dict]:
-    info, status = await asyncio.gather(http.get(GBFS + "station_information.json"),
-                                        http.get(GBFS + "station_status.json"))
-    st = {s["station_id"]: s for s in status.json()["data"]["stations"]}
+    info, status = await asyncio.gather(_gbfs("station_information"), _gbfs("station_status"))
+    st = {s["station_id"]: s for s in status["data"]["stations"]}
     docks = []
-    for s in info.json()["data"]["stations"]:
+    for s in info["data"]["stations"]:
         live = st.get(s["station_id"], {})
         if not live.get("is_renting"):
             continue
@@ -59,8 +100,30 @@ async def citibike_near(lat: float, lon: float, n: int = 3) -> list[dict]:
     return sorted(docks, key=lambda x: x["walk_min"])[:n]
 
 
+async def _safe(coro, default, secs: float = 8):
+    """Run an external call with a timeout; on any failure return `default` (skip that piece)."""
+    try:
+        return await asyncio.wait_for(coro, secs)
+    except Exception:
+        return default
+
+
 async def route_min(profile: str, a: tuple, b: tuple) -> float | None:
     """profile: bike | car | foot. Free OSRM server; car time has no traffic."""
+    global _osrm_down_until
+    if time.monotonic() < _osrm_down_until:
+        return None
+    try:
+        return await asyncio.wait_for(_route_min(profile, a, b), 4)
+    except Exception:
+        _osrm_down_until = time.monotonic() + 60   # free server flaky: skip it for a minute
+        return None
+
+
+_osrm_down_until = 0.0
+
+
+async def _route_min(profile: str, a: tuple, b: tuple) -> float | None:
     url = ROUTE.format(p=profile, a=f"{a[1]},{a[0]}", b=f"{b[1]},{b[0]}")
     r = await http.get(url)
     if r.status_code != 200 or not r.json().get("routes"):
@@ -90,9 +153,9 @@ def commute_score(minutes: float | None) -> int | None:
 
 async def run(place: Place, req: CheckRequest) -> dict:
     home = (place.lat, place.lon)
-    stations, bikes = await asyncio.gather(stations_near(*home), citibike_near(*home))
+    stations, bikes = await asyncio.gather(_safe(stations_near(*home), []), _safe(citibike_near(*home), []))
     routes = {r for s in stations for r in s["routes"]}
-    alerts = await live_alerts(routes) if routes else []
+    alerts = await _safe(live_alerts(routes), []) if routes else []
 
     flags, stats, points, scores = [], [], [], {}
     for s in stations:
@@ -128,11 +191,11 @@ async def run(place: Place, req: CheckRequest) -> dict:
 
     data = {"stations": stations, "citibike": bikes, "alerts": alerts}
     if req.work_address:
-        work = await geocode(req.work_address)
+        work = await asyncio.wait_for(geocode(req.work_address), 8)
         dest = (work.lat, work.lon)
         bike, car, foot, wstations = await asyncio.gather(
-            route_min("bike", home, dest), route_min("car", home, dest), route_min("foot", home, dest),
-            stations_near(*dest))
+            _safe(route_min("bike", home, dest), None), _safe(route_min("car", home, dest), None),
+            (_safe(route_min("foot", home, dest), None) if not req.quick else asyncio.sleep(0, None)), _safe(stations_near(*dest), []))
         subway = None
         if stations and wstations:
             ride_km = km(stations[0]["lat"], stations[0]["lon"], wstations[0]["lat"], wstations[0]["lon"]) * 1.3
@@ -148,7 +211,7 @@ async def run(place: Place, req: CheckRequest) -> dict:
         scores["commute"] = commute_score(transit_best)
         if transit_best is not None:
             flags.insert(0, flag("green" if transit_best <= 35 else "amber" if transit_best <= 55 else "red",
-                                 f"Best transit commute to work: about {transit_best} min"))
+                                 f"Best transit commute to work: about {transit_best} min (estimate)"))
         points.append({"lat": work.lat, "lon": work.lon, "kind": "work", "label": f"Work: {work.label}"})
         data.update({"work": work.label, "minutes": times})
 

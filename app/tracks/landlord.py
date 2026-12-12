@@ -24,6 +24,9 @@ ownership and management for a prospective renter. Use web_search (and read_page
 looks important) to look for: lawsuits, HPD or NY Attorney General actions, news coverage,
 Reddit / tenant reports, and the NYC Public Advocate worst-landlord list.
 Rules: state only documented facts that the sources support and link the source for every flag.
+Research only the owner ENTITY, the managing agent company and the building address. Do not research,
+name or profile private individuals (officers, board members, site managers, tenants, people in court
+cases), and do not link a person to records about someone with the same name.
 Never call anyone a criminal or scammer; describe the documented facts (lawsuits, violations,
 news, tenant reports). If you find nothing, say so with a green or amber flag, not an invented one.
 Return exactly this JSON:
@@ -52,7 +55,8 @@ def _clean(s) -> str:
 
 
 async def _registration(place: Place) -> dict | None:
-    regs = await soql(REGISTRATIONS, where=f"bin='{place.bin}'", order="lastregistrationdate DESC", limit=1)
+    regs = (await soql(REGISTRATIONS, where=f"bin='{place.bin}'", order="lastregistrationdate DESC", limit=1)
+            if place.bin else [])
     if not regs:
         regs = await soql(REGISTRATIONS, where=f"boroid='{place.boro}' AND block='{place.block}' AND lot='{place.lot}'",
                           order="lastregistrationdate DESC", limit=1)
@@ -162,11 +166,13 @@ async def _portfolio(place: Place, reg: dict | None, rows: list[dict]) -> dict:
                     coords[str(int(float(r["bbl"])))] = (float(r["latitude"]), float(r["longitude"]))
                 except (KeyError, ValueError, TypeError):
                     pass
+    owner_set = set(owner_ids)
     items = []
     for b in buildings:
         addr = f"{b.get('housenumber', '')} {b.get('streetname', '').title()}".strip()
         items.append({"address": addr, "registrationid": b["registrationid"], "open_class_c": counts.get(b["registrationid"], 0),
-                      "coords": coords.get(bbl(b) or ""), "self": bool(b.get("_self"))})
+                      "coords": coords.get(bbl(b) or ""), "self": bool(b.get("_self")),
+                      "via": "owner" if b["registrationid"] in owner_set else "agent"})
     return {"items": items, "total_c": sum(i["open_class_c"] for i in items),
             "matched_on": [w for _, w in keys]}
 
@@ -175,59 +181,71 @@ async def run(place: Place, req) -> dict:
     if req.quick:
         return result("landlord", "Landlord & management", summary="Landlord details load in the deep dive.")
 
-    reg = await _registration(place)
-    rows = await soql(CONTACTS, where=f"registrationid='{reg['registrationid']}'", limit=50) if reg else []
-    people = _parse_contacts(rows)
     flags: list[dict] = []
-    if not people:
+    try:
+        reg = await _registration(place)
+        rows = await soql(CONTACTS, where=f"registrationid='{reg['registrationid']}'", limit=50) if reg else []
+    except Exception:
+        reg, rows = None, []
+        flags.append(flag("amber", "HPD registration data didn't load right now. Try again in a minute.",
+                          dataset_url(REGISTRATIONS)))
+    people = _parse_contacts(rows)
+    if not people and reg is None and not flags:
         flags.append(flag("amber", "No current HPD registration found (required for 3+ unit buildings)",
                           dataset_url(REGISTRATIONS)))
+    companies = [p["name"] for p in people if p["role"] in ("CorporateOwner", "Agent")]
 
     async def web():
-        names = list(dict.fromkeys(p["name"] for p in people))
-        # own cap below main.py's 75 s, so a slow web search can't take the portfolio down with it
+        # own cap below main.py's 75 s, so a slow web search can't take the portfolio down with it.
+        # Only companies and the address are searched: never private individuals.
         return await asyncio.wait_for(claude_agent(
             SYSTEM, f"Building: {place.label}\nBorough: {place.borough}\n"
-                    f"HPD-registered contacts: {people or 'none found'}\n"
-                    f"Search for these people/companies, the building address, and tenant reports.\n"
-                    f"Names to search: {names[:4]}", max_turns=4), timeout=45)
+                    f"Owner entity and managing agent (HPD): {companies or 'none registered'}\n"
+                    f"Search for these companies, the building address, and tenant reports about the building.",
+            max_turns=4), timeout=60)
 
     pf_res, web_res = await asyncio.gather(_portfolio(place, reg, rows), web(), return_exceptions=True)
 
     stats, points, data = [], [], {"registered_contacts": people}
     pf = {} if isinstance(pf_res, Exception) else pf_res
     if isinstance(pf_res, Exception):
-        flags.append(flag("amber", f"Portfolio lookup unavailable: {pf_res}", dataset_url(CONTACTS)))
+        flags.append(flag("amber", "The landlord's other buildings didn't load right now.", dataset_url(CONTACTS)))
     port_score = None
-    if pf.get("items"):
-        items = pf["items"]
-        n, total_c = len(items), pf["total_c"]
-        capped = "+" if n >= CAP else ""
-        stats += [{"label": "Buildings in portfolio", "value": f"{n}{capped}",
-                   "note": "HPD registrations sharing this building's head officer, owner or managing agent"},
-                  {"label": "Open Class C across portfolio", "value": total_c,
-                   "note": "immediately hazardous HPD violations, currently open"}]
-        worst = sorted((i for i in items if i["open_class_c"] > 0), key=lambda i: -i["open_class_c"])[:3]
+    others = [i for i in pf.get("items", []) if not i["self"]]
+    same_owner = [i for i in others if i["via"] == "owner"]
+    same_agent = [i for i in others if i["via"] == "agent"]
+    if same_owner:
+        n, total_c = len(same_owner), sum(i["open_class_c"] for i in same_owner)
+        capped = "+" if len(others) >= CAP - 1 else ""
+        stats += [{"label": "Other buildings, same owner", "value": f"{n}{capped}",
+                   "note": "HPD registrations with the same owner entity, or the same head officer at the same business address"},
+                  {"label": "Open Class C at those buildings", "value": total_c,
+                   "note": "immediately hazardous HPD violations, currently open" + (" (first 25 shown)" if capped else "")}]
+        worst = sorted((i for i in same_owner if i["open_class_c"] > 0), key=lambda i: -i["open_class_c"])[:3]
         if worst:
             lvl = "red" if total_c >= 50 or worst[0]["open_class_c"] >= 25 else "amber"
-            flags.append(flag(lvl, "Worst buildings under the same ownership/management: " + "; ".join(
-                f"{w['address']} ({w['open_class_c']} open Class C)" for w in worst), dataset_url(VIOLATIONS)))
-        elif n > 1:
-            flags.append(flag("green", f"No open Class C violations across {n} buildings in this portfolio",
+            flags.append(flag(lvl, "The same owner's other buildings with the most open Class C violations: " + "; ".join(
+                f"{w['address']} ({w['open_class_c']})" for w in worst), dataset_url(VIOLATIONS)))
+        else:
+            flags.append(flag("green", f"No open Class C violations at the same owner's {n} other building(s)",
                               dataset_url(VIOLATIONS)))
-        for i in items:
-            if i["coords"] and not i["self"]:
-                points.append({"lat": i["coords"][0], "lon": i["coords"][1], "kind": "portfolio",
-                               "label": f"{i['address']}: {i['open_class_c']} open Class C"})
-        data["portfolio"] = [{k: v for k, v in i.items() if k != "coords"} for i in items]
-        # violation density per building: 0 -> 100, 8+ open Class C per building on average -> 0
+        # violation density per other building: 0 -> 100, 8+ open Class C per building on average -> 0
         port_score = max(0, round(100 - 100 * min(1.0, (total_c / n) / 8)))
+    elif same_agent:
+        stats.append({"label": "Other buildings, same managing agent", "value": len(same_agent),
+                      "note": "the agent may manage them for different owners"})
+    for i in same_owner + (same_agent if not same_owner else []):
+        if i["coords"]:
+            points.append({"lat": i["coords"][0], "lon": i["coords"][1], "kind": "portfolio",
+                           "label": f"{i['address']}: {i['open_class_c']} open Class C"
+                                    + ("" if i["via"] == "owner" else " (same managing agent)")})
+    if pf.get("items"):
+        data["portfolio"] = [{k: v for k, v in i.items() if k != "coords"} for i in pf["items"]]
 
     trace, web_score = [], None
     if isinstance(web_res, Exception):
-        reason = str(web_res).splitlines()[0][:140] if str(web_res) else type(web_res).__name__
-        flags.append(flag("amber", f"Web profile unavailable: {reason}"))
-        summary = "Web profile unavailable; showing HPD registration and portfolio data only."
+        flags.append(flag("amber", "The web check on the owner didn't finish in time; the open-data findings still stand."))
+        summary = "Showing HPD registration and the owner's other buildings."
     else:
         out, trace = web_res
         web_score = out.get("score") if isinstance(out.get("score"), (int, float)) else None
@@ -235,12 +253,13 @@ async def run(place: Place, req) -> dict:
                   and f.get("text") and f.get("source")]
         summary = out.get("summary", "")
         data["people"] = out.get("people", [])
-    if pf.get("items") and pf["items"] and len(pf["items"]) > 1:
+    if same_owner:
         summary = (summary + " " if summary else "") + (
-            f"{len(pf['items'])} buildings share this ownership/management, with {pf['total_c']} open Class C violations.")
+            f"The same owner has {len(same_owner)} other building(s) with "
+            f"{sum(i['open_class_c'] for i in same_owner)} open Class C violations.")
 
     parts = [s for s in (port_score, web_score) if s is not None]
-    score = round(min(100, max(0, (0.6 * port_score + 0.4 * web_score) if len(parts) == 2 else (parts[0] if parts else 50)))) \
+    score = round(min(100, max(0, (0.6 * port_score + 0.4 * web_score) if len(parts) == 2 else parts[0]))) \
         if parts else None
     return result("landlord", "Landlord & management", score=score, summary=summary, flags=flags,
                   data=data, points=points, trace=trace, stats=stats,

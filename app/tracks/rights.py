@@ -68,7 +68,7 @@ def _agent_actions(d: dict, f: dict) -> tuple[list[dict], list[dict]]:
 
 
 async def _ask_agent(place: Place, f: dict) -> tuple[dict, list]:
-    want_warm = f["heat_complaints_12mo"] > 0
+    want_warm = (f["heat_complaints_12mo"] or 0) > 0
     user = (f"Address: {place.label}\nCouncil district: {f['council_district']}\n"
             f"Council URL (read this first): {f['council_url']}\n"
             f"Community board: {f['community_board']}\n"
@@ -77,7 +77,7 @@ async def _ask_agent(place: Place, f: dict) -> tuple[dict, list]:
             f"nearby, and the next public meeting date of the community board."
             + (" Also find nearby NYC warming centers (it is December)." if want_warm else
                " Do not look for warming centers."))
-    return await asyncio.wait_for(claude_agent(SYSTEM, user, max_turns=4), timeout=35)
+    return await asyncio.wait_for(claude_agent(SYSTEM, user, max_turns=4), timeout=60)
 
 
 async def run(place: Place, req: CheckRequest) -> dict:
@@ -92,7 +92,7 @@ async def run(place: Place, req: CheckRequest) -> dict:
         actions.append({"label": f"Community board: {f['community_board']}",
                         "detail": "Public meetings on development and housing in your area.",
                         "url": "https://www.nyc.gov/site/cau/community-boards/community-boards.page"})
-    if f["heat_complaints_12mo"]:
+    if f["heat_complaints_12mo"]:  # None = couldn't check
         flags.append(flag("red" if f["heat_complaints_12mo"] >= 5 else "amber",
                           f"{f['heat_complaints_12mo']} heat complaints in 12 months. Heat season is Oct 1 to May 31: "
                           "68°F daytime when it's below 55°F outside, 62°F at night.", HPD_HEAT))
@@ -105,7 +105,7 @@ async def run(place: Place, req: CheckRequest) -> dict:
                                   "housing court with an HP Action to force repairs.",
                         "url": TENANT_RIGHTS})
     if f["likely_rent_stabilized"]:
-        flags.append(flag("green", "Likely rent-stabilized: rent increases are capped and you have a right to renew.",
+        flags.append(flag("green", "May be rent-stabilized (built before 1974 with 6+ units). If so, increases are capped and you can renew. Check the rent history.",
                           "https://www.nyc.gov/site/rentguidelinesboard/index.page"))
         actions.append({"label": "Ask for the rent history",
                         "detail": "Request the apartment's registered rent history from NYS HCR (hcr.ny.gov) "
