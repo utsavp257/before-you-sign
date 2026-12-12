@@ -409,6 +409,7 @@ async function rescore() {
   if (placed.length && !current) map.fitBounds(placed.map(h => [h.place.lat, h.place.lon]).concat(workMarker ? [workMarker.getLatLng()] : []),
     { paddingTopLeft: window.innerWidth <= 900 ? [20, $('signbar').offsetHeight + 10] : [370, 90], paddingBottomRight:[60, 60] });
   if (current) renderMatch(current);
+  prefetchTop();
 }
 const listingOf = h => ({ address:h.address, rent:h.rent, bedrooms:h.bedrooms, url:h.url, title:h.title, neighborhood:h.neighborhood, source:h.source });
 
@@ -459,6 +460,22 @@ async function addListing() {
 $('add-btn').onclick = addListing;
 ['add-addr','add-rent','add-url'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addListing(); } }));
 
+// ---------- reports: one request shape, prefetched for the best matches ----------
+const reportReq = h => ({ address:h.place.label, listing_url:h.url || null, rent:h.rent || null, work_address:profile.work || null,
+  budget:+profile.budget, bedrooms: profile.beds === '' ? null : +profile.beds,
+  priorities:profile.priorities, needs:profile.needs, quick:false });
+const prefetched = new Set();
+function prefetchTop(n = 2) {
+  // The server starts the full report (every lane + the grade) for the top homes now, and caches it,
+  // so clicking one of them shows results right away instead of waiting 30-60 s.
+  homes.filter(h => h.place && h.fit != null).sort((a, b) => b.fit - a.fit).slice(0, n).forEach(h => {
+    const key = JSON.stringify([h.place.bbl, profile.priorities, profile.needs]);
+    if (prefetched.has(key)) return;
+    prefetched.add(key);
+    post('/api/prefetch', { place:h.place, req:reportReq(h) }).catch(e => { prefetched.delete(key); console.error(e); });
+  });
+}
+
 // ---------- zoom in to find more homes ----------
 // Zoom to street level and stop: we look up the neighborhood under the map's center, have Claude + Tavily
 // search listings there, and add the new homes as they're scored. Each neighborhood is searched once.
@@ -500,6 +517,7 @@ async function searchHere() {
     const placed = homes.filter(h => h.place).length;
     $('board-title').textContent = `${placed} homes, best match first`;
     chip(`Added ${fresh.filter(h => h.place).length} homes in ${esc(area.name)}`, 4000);
+    prefetchTop();
   } catch (e) { console.error(e); searchedAreas.delete(key); chip(`The search in ${esc(area.name)} didn't finish. Move the map to try again.`, 4000); }
   finally { areaBusy = false; }
 }
@@ -579,9 +597,7 @@ async function openReport(i, byRank) {
   const WEB = ['landlord', 'rights', 'listing', 'neighborhood'];
   $('r-lanes').innerHTML = names.map(n => `<section class="lane loading" id="l-${n}"><h3>${esc(TRACK_TITLES[n] || n)}</h3>
       <p class="summary">${WEB.includes(n) ? 'Claude is searching the web and city records' : 'Reading city records'}</p></section>`).join('');
-  const req = { address:h.place.label, listing_url:h.url || null, rent:h.rent || null, work_address:profile.work || null,
-                budget:+profile.budget, bedrooms: profile.beds === '' ? null : +profile.beds,
-                priorities:profile.priorities, needs:profile.needs, quick:false };
+  const req = reportReq(h);
   const done = [];
   const results = await Promise.all(names.map(n => post('/api/track/' + n, { place:h.place, req })
     .catch(e => { console.warn('track failed', n, e); return { track:n, title:TRACK_TITLES[n] || n, summary:"This check didn't finish.", flags:[], error:true }; })

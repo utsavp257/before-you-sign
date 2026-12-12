@@ -8,6 +8,7 @@ Flow (the browser drives it so cards appear as each track finishes):
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import time
@@ -63,24 +64,24 @@ class TrackBody(BaseModel):
 
 
 TRACK_TIMEOUT = float(os.getenv("TRACK_TIMEOUT", "75"))
-DEMO_CACHE = os.getenv("DEMO_CACHE") == "1"   # set before recording: repeat runs are instant
-_cache: dict[str, dict] = {}
+CACHE_TTL = float(os.getenv("CACHE_TTL", "1800"))   # 30 min: a home's report is reused, and opens instantly
+_cache: dict[str, tuple[float, dict]] = {}
+_inflight: dict[str, asyncio.Task] = {}
 
 
-@app.post("/api/track/{name}")
-async def api_track(name: str, body: TrackBody):
-    if name not in TRACKS:
-        raise HTTPException(404, f"unknown track {name}")
-    key = json.dumps([name, body.place.get("bbl"), body.req.model_dump()], sort_keys=True, default=str)
-    if DEMO_CACHE and key in _cache:
-        return _cache[key]
+def _cache_get(key: str):
+    hit = _cache.get(key)
+    return hit[1] if hit and time.time() - hit[0] < CACHE_TTL else None
+
+
+async def _compute_track(name: str, place: dict, req: CheckRequest) -> dict:
     t0 = time.time()
     try:  # one broken or slow track must never kill the demo
-        out = await asyncio.wait_for(TRACKS[name](Place(**body.place), body.req), TRACK_TIMEOUT)
+        out = await asyncio.wait_for(TRACKS[name](Place(**place), req), TRACK_TIMEOUT)
     except asyncio.TimeoutError:
         out = result(name, name.title(), summary="This check took too long. Try again in a minute.")
         out["error"] = True
-    except Exception as e:
+    except Exception:
         traceback.print_exc()
         out = result(name, name.title(), summary="This check didn't finish. The other findings still stand.")
         out["error"] = True
@@ -88,9 +89,32 @@ async def api_track(name: str, body: TrackBody):
         print(f"[contract] {name}: {errs}")
         out["contract_errors"] = errs
     out["seconds"] = round(time.time() - t0, 1)
-    if DEMO_CACHE and not out.get("error"):
-        _cache[key] = out
     return out
+
+
+async def run_track(name: str, place: dict, req: CheckRequest) -> dict:
+    """Cached, and de-duplicated: a click on a home that's already being prefetched joins that work."""
+    key = json.dumps([name, place.get("bbl") or place.get("label"), req.model_dump()], sort_keys=True, default=str)
+    if (hit := _cache_get(key)) is not None:
+        return {**hit, "cached": True}
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.ensure_future(_compute_track(name, place, req))
+        _inflight[key] = task
+
+        def _done(t, key=key):
+            _inflight.pop(key, None)
+            if not t.cancelled() and t.exception() is None and not t.result().get("error"):
+                _cache[key] = (time.time(), t.result())
+        task.add_done_callback(_done)
+    return await asyncio.shield(task)   # the person closing the drawer doesn't cancel the work
+
+
+@app.post("/api/track/{name}")
+async def api_track(name: str, body: TrackBody):
+    if name not in TRACKS:
+        raise HTTPException(404, f"unknown track {name}")
+    return await run_track(name, body.place, body.req)
 
 
 VERDICT_SYSTEM = """You are a blunt, practical NYC tenant advocate. A renter is about to sign a lease.
@@ -111,17 +135,57 @@ class VerdictBody(BaseModel):
     priorities: dict[str, int] = {}
 
 
+async def compute_verdict(place: dict, results: list[dict], priorities: dict) -> dict:
+    slim = sorted(({k: r.get(k) for k in ("title", "score", "summary", "flags", "actions", "data")}
+                   for r in results if not r.get("skip")), key=lambda r: str(r.get("title")))
+    key = "verdict:" + hashlib.sha1(json.dumps([place.get("label"), priorities, slim], sort_keys=True,
+                                               default=str).encode()).hexdigest()
+    if (hit := _cache_get(key)) is not None:
+        return hit
+    task = _inflight.get(key)
+    if task is None:
+        async def go():
+            pri = f"\nThis renter's priorities (0 = don't care, 5 = dealbreaker): {priorities}" if priorities else ""
+            v = await claude_json(VERDICT_SYSTEM, f"Address: {place.get('label')}{pri}\n\n{json.dumps(slim)[:30000]}")
+            _cache[key] = (time.time(), v)
+            return v
+        task = asyncio.ensure_future(go())
+        _inflight[key] = task
+        task.add_done_callback(lambda t, key=key: _inflight.pop(key, None))
+    return await asyncio.shield(task)
+
+
 @app.post("/api/verdict")
 async def api_verdict(body: VerdictBody):
-    slim = [{k: r.get(k) for k in ("title", "score", "summary", "flags", "actions", "data")}
-            for r in body.results if not r.get("skip")]
     try:
-        pri = f"\nThis renter's priorities (0 = don't care, 5 = dealbreaker): {body.priorities}" if body.priorities else ""
-        return await claude_json(VERDICT_SYSTEM, f"Address: {body.place.get('label')}{pri}\n\n{json.dumps(slim)[:30000]}")
-    except Exception as e:
+        return await compute_verdict(body.place, body.results, body.priorities)
+    except Exception:
         traceback.print_exc()
-        return {"grade": "?", "headline": f"Verdict unavailable ({type(e).__name__})",
+        return {"grade": "?", "headline": "The grade didn't load. Every finding below still stands.",
                 "top_reasons": [], "ask_before_signing": []}
+
+
+class PrefetchBody(BaseModel):
+    place: dict
+    req: CheckRequest
+
+
+@app.post("/api/prefetch")
+async def api_prefetch(body: PrefetchBody):
+    """Start a home's full report in the background (the UI calls this for the best matches),
+    so clicking it shows cached results. Returns at once."""
+    names = [n for n in TRACKS if n != "listing" or body.req.listing_url or body.req.rent]
+
+    async def warm():
+        results = await asyncio.gather(*[run_track(n, body.place, body.req) for n in names], return_exceptions=True)
+        ok = [r for r in results if isinstance(r, dict)]
+        try:
+            await compute_verdict(body.place, ok, body.req.priorities)
+        except Exception:
+            traceback.print_exc()
+
+    asyncio.ensure_future(warm())
+    return {"started": names}
 
 
 # Search flow (frozen, owner: Utsav): /find page, /api/find, /api/score. Keep these two lines at the end.
