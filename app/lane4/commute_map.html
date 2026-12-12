@@ -216,8 +216,7 @@ function speak(text){ if(!S.access.speak || !window.speechSynthesis) return; spe
 // ---------- map
 const map = L.map("map", {zoomControl:false}).setView([40.7128, -73.95], 12);
 L.control.zoom({position:"topright"}).addTo(map);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-  attribution:'&copy; OpenStreetMap contributors &copy; CARTO', maxZoom:19, subdomains:"abcd"}).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {attribution:"Tiles &copy; Esri, &copy; OpenStreetMap", maxZoom:19}).addTo(map);
 map.setMaxBounds([[40.40, -74.40], [41.00, -73.55]]);
 const layers = {
   route:L.layerGroup().addTo(map), stops:L.layerGroup().addTo(map), pins:L.layerGroup().addTo(map),
@@ -777,6 +776,19 @@ window.CommuteLane = {
 
 // ---------- start
 renderChips(); showHome(); toggleLayers();
+(function prefill(){
+  try {
+    const q = new URLSearchParams(location.search);
+    const parse = v => { if(!v) return null; const a = v.split(","); const lat = parseFloat(a[0]), lon = parseFloat(a[1]);
+      if(!isFinite(lat) || !isFinite(lon)) return null;
+      let name = a.slice(2).join(","); try { name = decodeURIComponent(name); } catch {}
+      return {name: name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`, lat, lon}; };
+    const f = parse(q.get("from")), t = parse(q.get("to"));
+    if(q.get("stepfree") === "1"){ S.access.stepFree = true; store.set("lane4.access", S.access); const b = $("accessBtn"); if(b) b.style.background = "#e8f0fe"; }
+    if(q.get("when") === "now") S.when = "now";
+    if(f && t){ map.setView([(f.lat+t.lat)/2, (f.lon+t.lon)/2], 12); openDirections(f, t); }
+  } catch(e){ console.error(e); }
+})();
 })();
 </script>
 </body>

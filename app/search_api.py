@@ -31,11 +31,40 @@ async def search_page():
     return FileResponse(STATIC / "search.html")
 
 
+import json as _j
+from pathlib import Path as _P
+
+_FIND_FILE = _P(__file__).resolve().parent.parent / ".cache" / "find.json"   # survives restarts
+try:
+    _find_cache: dict[str, tuple[float, dict]] = {k: tuple(v) for k, v in _j.loads(_FIND_FILE.read_text()).items()}
+except Exception:
+    _find_cache = {}
+
+
+def _save_find_cache():
+    try:
+        _FIND_FILE.parent.mkdir(exist_ok=True)
+        _FIND_FILE.write_text(_j.dumps(_find_cache))
+    except Exception:
+        pass
+
+
 @router.post("/api/find")
 async def api_find(sreq: SearchRequest):
+    # Same search within 30 min → same listings instantly (live searches take 30-60 s).
+    import json as _json, time as _time
+    key = _json.dumps([sreq.budget, sreq.bedrooms, (sreq.work_address or "").strip().lower(),
+                       sorted(n.lower() for n in sreq.neighborhoods), sreq.max_listings])
+    hit = _find_cache.get(key)
+    if hit and _time.time() - hit[0] < 10800:
+        return hit[1]
     try:
         listings, hoods, trace = await find_listings(sreq)
-        return {"neighborhoods": hoods, "listings": listings, "trace": trace}
+        out = {"neighborhoods": hoods, "listings": listings, "trace": trace}
+        if listings:
+            _find_cache[key] = (_time.time(), out)
+            _save_find_cache()
+        return out
     except Exception as e:
         traceback.print_exc()
         return {"neighborhoods": [], "listings": [], "trace": [], "error": "The listing search didn't finish. Try again."}
@@ -69,8 +98,23 @@ async def _quick(name, place, req):
         return out
 
 
+_score_cache: dict[str, tuple[float, dict]] = {}
+
+
 @router.post("/api/score")
 async def api_score(body: ScoreBody):
+    import json as _json, time as _time
+    key = _json.dumps([body.listing, body.sreq.model_dump()], sort_keys=True, default=str)
+    hit = _score_cache.get(key)
+    if hit and _time.time() - hit[0] < 10800:
+        return hit[1]
+    out = await _score(body)
+    if out.get("place") and out.get("fit") is not None and not out.get("missing"):
+        _score_cache[key] = (_time.time(), out)
+    return out
+
+
+async def _score(body: ScoreBody):
     l, sreq = body.listing, body.sreq
     try:
         place = await geocode(l["address"])
