@@ -40,12 +40,51 @@ p=asyncio.run(geocode('1520 Sedgwick Ave Bronx')); print(asyncio.run(t.run(p, No
 **Read [SPEC.md](SPEC.md) before writing code.** It covers lane ownership, the frozen files, the git flow, the result
 contract, each lane's must/should items and the timeline.
 
-| Lane | Files you own | Check before pushing |
-|---|---|---|
-| 1. City Hall's file, decoded | `app/tracks/building.py` | `uv run python scripts/try.py building "1520 Sedgwick Ave Bronx"` |
-| 2. Landlord dossier | `app/tracks/landlord.py` | `... try.py landlord ...` |
-| 3. Who to call & your rights | `app/tracks/rights.py`, `app/tracks/listing.py` | `... try.py rights ...` |
-| 4. Map, verdict & demo | `app/tracks/neighborhood.py`, `static/index.html`, `app/main.py` | `... try.py all ...` + the browser |
+## The 4 lanes
+
+### 1. City Hall's file, decoded
+**Files:** `app/tracks/building.py` · **Uses:** NYC Open Data + Claude
+
+Turns HPD's records into something a renter understands.
+- Stat tiles: open Class C and Class B violations, heat complaints in the last 12 months, year built.
+- Claude rewrites the latest hazardous violations in plain English, e.g. "No heat reported 3 times since October.
+  Class C: the landlord must fix it within 24 hours."
+- Heat complaints for each of the last 3 winters, flagged if they're rising.
+- "What changed in the last 30 days": new violations and complaints. This is our "watch this building" Monitor story.
+
+### 2. Landlord dossier
+**Files:** `app/tracks/landlord.py` · **Uses:** HPD registrations + Claude driving Tavily (Entity, Search)
+
+Shows who is actually behind the building.
+- The HPD-registered owner, head officer and managing agent.
+- Claude uses Tavily to profile the people behind the LLC: lawsuits, HPD or Attorney General actions, news and tenant
+  reports, with every claim cited.
+- The landlord's other buildings, from open data, with their combined hazardous violations, shown on the map.
+- A check against the NYC Public Advocate's worst-landlord list.
+
+### 3. Who to call & your rights
+**Files:** `app/tracks/rights.py`, `app/tracks/listing.py` · **Uses:** Claude driving Tavily (Research, List, Entity)
+
+Turns the findings into things you can do.
+- Your council member by name, with phone and email, plus your community board and its next meeting.
+- Who to call for this building's problems: 311 heat inspections, an HP Action for repairs, and the rent history if
+  the building is likely rent-stabilized.
+- Tenant organizations and free legal aid nearby, plus warming centers if the building has heat problems.
+- If you paste a listing: the FARE Act broker-fee check and the fee caps.
+
+### 4. Map, verdict & demo
+**Files:** `app/tracks/neighborhood.py`, `static/index.html`, `app/main.py` · **Uses:** NYPD + 311 open data, Leaflet, Claude
+
+What the judges see.
+- Map with the building footprint, crime and 311 dots and the landlord's portfolio, with a legend and layer toggles.
+- Verdict banner: an A–F grade and the top reasons, then "Who to call", gathered from every lane.
+- Live block news from Tavily, and subway stations nearby.
+- Owns the demo script and the recording.
+
+### Check before you push
+```bash
+uv run python scripts/try.py <building|landlord|rights|listing|neighborhood|all> "1520 Sedgwick Ave Bronx"
+```
 
 ## Data sources (all checked live on 2026-12-12)
 
