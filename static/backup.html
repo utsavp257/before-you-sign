@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Before You Sign</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --sign:#000; --text:#222; --soft:#5f6368; --rule:#dfe1e5; --surface:#f2f3f5; --paper:#fff;
+    --go:#00933C; --caution:#FCCC0A; --stop:#EE352E; --placard:#1D4E9E; --none:#a3a7ad;
+    --font:"Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:15px/1.5 var(--font); color:var(--text); background:var(--surface); overflow:hidden;
+         font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased; }
+  button, input, select { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  :focus-visible { outline:3px solid var(--placard); outline-offset:2px; }
+  a { color:var(--placard); }
+  [hidden] { display:none !important; }
+
+  #map { position:fixed; inset:0; z-index:1; background:#e9eaec; }
+  .leaflet-container { font-family:var(--font); }
+
+  /* ---------- sign bar ---------- */
+  #signbar { position:fixed; z-index:600; top:0; left:0; right:0; background:var(--sign); color:#fff;
+             padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px; display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
+  .wordmark { font-weight:700; font-size:19px; letter-spacing:-.01em; white-space:nowrap; display:flex; align-items:center; gap:10px; }
+  .wordmark b { display:inline-flex; width:26px; height:26px; border-radius:50%; background:#fff; color:#000; align-items:center;
+                justify-content:center; font-size:15px; }
+  #who-am-i { color:#c9ccd1; font-size:14px; flex:1; min-width:200px; }
+  #who-am-i strong { color:#fff; font-weight:600; }
+  .personas { display:flex; gap:6px; flex-wrap:wrap; }
+  .persona { background:transparent; color:#fff; border:1px solid #4a4d52; border-radius:99px; padding:5px 12px; font-size:13px; }
+  .persona[aria-pressed="true"] { background:#fff; color:#000; border-color:#fff; }
+  .barbtn { background:transparent; color:#fff; border:0; font-size:14px; text-decoration:underline; text-underline-offset:3px; padding:4px 2px; }
+
+  /* ---------- station list ---------- */
+  #board { position:fixed; z-index:500; top:72px; left:14px; width:330px; max-height:calc(100% - 90px); display:flex; flex-direction:column;
+           background:var(--paper); border-radius:6px; box-shadow:0 1px 2px rgba(0,0,0,.18), 0 10px 28px rgba(0,0,0,.12); overflow:hidden; }
+  #board header { padding:14px 16px 10px; border-bottom:1px solid var(--rule); }
+  #board h2 { margin:0; font-size:17px; letter-spacing:-.01em; }
+  #progress { margin:4px 0 0; color:var(--soft); font-size:13px; }
+  #areas { margin-top:8px; display:flex; flex-wrap:wrap; gap:6px; }
+  .area { font-size:12px; background:var(--surface); border-radius:3px; padding:2px 8px; cursor:help; }
+  #stations { list-style:none; margin:0; padding:4px 0; overflow:auto; }
+  #stations li button { width:100%; display:grid; grid-template-columns:44px 1fr; gap:12px; align-items:center; text-align:left;
+                        background:none; border:0; padding:9px 16px; }
+  #stations li button:hover, #stations li button[aria-current="true"] { background:var(--surface); }
+  .addr { font-weight:600; font-size:14px; line-height:1.3; }
+  .sub { color:var(--soft); font-size:12.5px; }
+  #stations .empty { padding:14px 16px; color:var(--soft); font-size:14px; }
+  details.add { border-top:1px solid var(--rule); padding:10px 16px 14px; }
+  details.add summary { font-size:14px; color:var(--placard); cursor:pointer; }
+  .addgrid { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px; }
+  .addgrid input:first-child { grid-column:1 / -1; }
+
+  /* ---------- bullets (homes) ---------- */
+  .bullet { width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+            font-weight:700; font-size:16px; letter-spacing:-.02em; color:#fff; background:var(--none); }
+  .bullet.go { background:var(--go); } .bullet.caution { background:var(--caution); color:#000; } .bullet.stop { background:var(--stop); }
+  .bullet.small { width:36px; height:36px; font-size:15px; }
+  .mapbullet { border:3px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.35); }
+  .mapbullet.pending { font-size:12px; }
+  .mapbullet.current { box-shadow:0 0 0 3px #000, 0 2px 6px rgba(0,0,0,.35); }
+  .pop { animation:pop .35s cubic-bezier(.2,1.4,.4,1); }
+  @keyframes pop { from { transform:scale(.3); } to { transform:scale(1); } }
+  .worksign { background:#000; color:#fff; font-weight:700; font-size:12px; padding:5px 9px; border-radius:4px; white-space:nowrap;
+              box-shadow:0 2px 6px rgba(0,0,0,.35); }
+
+  /* ---------- onboarding ---------- */
+  #onboarding { position:fixed; inset:0; z-index:1000; background:rgba(242,243,245,.9); backdrop-filter:blur(5px);
+                display:flex; align-items:center; justify-content:center; padding:16px; }
+  .ob { width:min(500px,100%); background:var(--paper); border-radius:8px; box-shadow:0 20px 60px rgba(0,0,0,.18); overflow:hidden; }
+  .ob .sign { background:#000; color:#fff; padding:16px 22px; }
+  .ob .sign .wordmark { font-size:22px; }
+  .line { display:flex; align-items:center; margin-top:14px; }
+  .line .stop { width:14px; height:14px; border-radius:50%; border:3px solid #6b6e73; background:#000; flex:none; }
+  .line .stop.done { border-color:#fff; background:#fff; }
+  .line .track { height:3px; flex:1; background:#6b6e73; } .line .track.done { background:#fff; }
+  .line-labels { display:flex; justify-content:space-between; font-size:12px; color:#c9ccd1; margin-top:6px; }
+  .ob .body { padding:22px; }
+  .ob h3 { margin:0 0 4px; font-size:21px; letter-spacing:-.01em; }
+  .ob .lede { margin:0 0 18px; color:var(--soft); }
+  .field { display:block; margin-bottom:14px; }
+  .field span { display:block; font-size:13px; font-weight:600; margin-bottom:5px; }
+  .field small { font-weight:400; color:var(--soft); }
+  input[type=text], input[type=number], input[type=email], select {
+    width:100%; padding:10px 12px; border:1px solid #c6c9ce; border-radius:4px; background:#fff; }
+  input:focus, select:focus { border-color:#000; outline:none; box-shadow:0 0 0 1px #000; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .weights { margin:4px 0 6px; }
+  .weight { display:grid; grid-template-columns:110px 1fr 54px; gap:12px; align-items:center; padding:7px 0; border-top:1px solid var(--rule); }
+  .weight:first-child { border-top:0; }
+  .weight label { font-weight:600; font-size:14px; }
+  .weight output { font-size:12.5px; color:var(--soft); text-align:right; }
+  input[type=range] { width:100%; accent-color:#000; }
+  .toggles { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 4px; }
+  .toggle { border:1px solid #c6c9ce; background:#fff; border-radius:99px; padding:6px 13px; font-size:13px; }
+  .toggle[aria-pressed="true"] { background:#000; color:#fff; border-color:#000; }
+  .presets { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; align-items:center; font-size:13px; color:var(--soft); }
+  .nav { display:flex; justify-content:space-between; align-items:center; padding:14px 22px; border-top:1px solid var(--rule); background:#fafbfc; }
+  .primary { background:#000; color:#fff; border:0; border-radius:4px; padding:11px 20px; font-weight:700; }
+  .primary:disabled { opacity:.4; cursor:default; }
+  .quiet { background:none; border:0; color:var(--text); padding:11px 4px; text-decoration:underline; text-underline-offset:3px; }
+  .error { color:var(--stop); font-size:13px; min-height:18px; margin:0; }
+
+  /* ---------- report drawer ---------- */
+  #report { position:fixed; z-index:700; top:0; right:0; bottom:0; width:min(46vw,660px); background:var(--paper);
+            box-shadow:-12px 0 40px rgba(0,0,0,.16); transform:translateX(102%); transition:transform .28s ease; display:flex; flex-direction:column; }
+  #report.open { transform:none; }
+  #report .head { background:#000; color:#fff; padding:calc(14px + env(safe-area-inset-top,0px)) 20px 16px; display:grid;
+                  grid-template-columns:1fr auto; gap:14px; align-items:start; }
+  #report .head h2 { margin:0; font-size:22px; letter-spacing:-.015em; line-height:1.2; }
+  #report .head .meta { color:#c9ccd1; font-size:14px; margin-top:4px; }
+  #report .head .meta a { color:#fff; }
+  .closer { background:none; border:1px solid #4a4d52; color:#fff; border-radius:50%; width:34px; height:34px; font-size:16px; line-height:1; }
+  #report .scroll { overflow:auto; padding:0 20px 48px; }
+  .match { display:grid; grid-template-columns:auto 1fr; gap:18px; align-items:center; padding:18px 0; border-bottom:1px solid var(--rule); }
+  .match .bullet { width:76px; height:76px; font-size:32px; }
+  .match p { margin:0 0 8px; color:var(--soft); font-size:13.5px; }
+  .bars { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
+  .bars div { font-size:12px; }
+  .bars b { display:block; font-size:15px; }
+  .meter { height:6px; background:var(--rule); border-radius:3px; overflow:hidden; margin:3px 0 2px; }
+  .meter i { display:block; height:100%; }
+  .bars small { color:var(--soft); font-size:11px; }
+
+  .verdict { display:grid; grid-template-columns:auto 1fr; gap:18px; padding:18px 0; border-bottom:1px solid var(--rule); }
+  .placard { width:104px; border:4px solid var(--placard); border-radius:6px; text-align:center; padding:6px 4px 8px; background:#fff; align-self:start; }
+  .placard .letter { font-size:64px; font-weight:700; line-height:1; color:var(--placard); }
+  .placard .cap { font-size:11px; color:var(--placard); line-height:1.25; font-weight:600; }
+  .verdict h3 { margin:0 0 6px; font-size:18px; letter-spacing:-.01em; line-height:1.3; }
+  .verdict ul { margin:0; padding-left:18px; } .verdict li { margin:3px 0; }
+  .verdict .ask { margin-top:12px; }
+  .verdict .ask h4 { margin:0 0 4px; font-size:14px; }
+  .waiting { color:var(--soft); font-style:italic; padding:14px 0; }
+
+  .who { margin:18px 0 6px; padding:14px 16px; border-left:5px solid var(--placard); background:#f3f6fc; }
+  .who h3 { margin:0 0 6px; font-size:17px; color:var(--placard); }
+  .act { padding:7px 0; border-top:1px solid #dde4f2; font-size:14px; } .act:first-of-type { border-top:0; }
+  .act b { display:block; }
+
+  section.lane { padding:18px 0 6px; border-bottom:1px solid var(--rule); }
+  section.lane h3 { margin:0; font-size:17px; letter-spacing:-.01em; display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
+  section.lane h3 .bullet { width:30px; height:30px; font-size:13px; }
+  .lane .summary { color:var(--soft); margin:4px 0 10px; font-size:14px; }
+  .figures { display:flex; flex-wrap:wrap; gap:18px 26px; margin:4px 0 12px; }
+  .figure b { display:block; font-size:24px; line-height:1.1; letter-spacing:-.02em; }
+  .figure span { font-size:12.5px; color:var(--soft); display:block; max-width:22ch; }
+  .finding { display:grid; grid-template-columns:12px 1fr; gap:10px; padding:7px 0; font-size:14px; border-top:1px solid #eef0f2; }
+  .finding i { width:10px; height:10px; border-radius:50%; margin-top:6px; }
+  .finding i.red { background:var(--stop); } .finding i.amber { background:var(--caution); box-shadow:inset 0 0 0 1px #c9a200; } .finding i.green { background:var(--go); }
+  .finding a { font-size:12.5px; margin-left:4px; }
+  details.more { font-size:12.5px; color:var(--soft); margin:6px 0 10px; }
+  details.more summary { cursor:pointer; }
+  details.more pre { white-space:pre-wrap; font-size:11px; max-height:240px; overflow:auto; background:var(--surface); padding:8px; }
+  .lane.loading .summary::after { content:""; display:inline-block; width:12px; height:12px; margin-left:8px; border:2px solid var(--rule);
+                                  border-top-color:#000; border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  .legend { background:#fff; padding:8px 12px; border-radius:4px; box-shadow:0 1px 4px rgba(0,0,0,.25); font-size:12.5px; line-height:1.8; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px; vertical-align:-1px; }
+
+  @media (prefers-reduced-motion: reduce) { .pop, .lane.loading .summary::after { animation:none; } #report { transition:none; } }
+  @media (max-width: 900px) {
+    #board { top:auto; bottom:calc(12px + env(safe-area-inset-bottom,0px)); left:12px; right:12px; width:auto; max-height:36%; }
+    #report { top:auto; width:100%; height:82%; border-radius:12px 12px 0 0; transform:translateY(102%); overflow:hidden; }
+    #report.open { transform:none; }
+    .bars { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    #who-am-i { order:3; flex-basis:100%; }
+  }
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Map of homes"></div>
+
+<div id="signbar" hidden>
+  <div class="wordmark"><b aria-hidden="true">B</b>Before You Sign</div>
+  <div id="who-am-i"></div>
+  <div class="personas" id="personas" role="group" aria-label="Rank homes for"></div>
+  <button class="barbtn" id="edit-btn">Edit preferences</button>
+  <button class="barbtn" id="again-btn">Search again</button>
+</div>
+
+<aside id="board" hidden aria-label="Homes ranked for you">
+  <header>
+    <h2 id="board-title">Your homes</h2>
+    <p id="progress" aria-live="polite"></p>
+    <div id="areas"></div>
+  </header>
+  <ol id="stations"></ol>
+  <details class="add">
+    <summary>Add a listing you found</summary>
+    <div class="addgrid">
+      <input type="text" id="add-addr" placeholder="Address, e.g. 245 Grand St, Brooklyn" aria-label="Address">
+      <input type="number" id="add-rent" placeholder="Rent per month" aria-label="Rent per month">
+      <input type="text" id="add-url" placeholder="Listing link" aria-label="Listing link">
+    </div>
+    <button class="primary" id="add-btn" style="width:100%;margin-top:8px">Check this home</button>
+  </details>
+</aside>
+
+<aside id="report" aria-label="Everything we know about this home" aria-hidden="true">
+  <div class="head">
+    <div><h2 id="r-title"></h2><div class="meta" id="r-meta"></div></div>
+    <button class="closer" id="r-close" aria-label="Close report">✕</button>
+  </div>
+  <div class="scroll" id="r-body"></div>
+</aside>
+
+<div id="onboarding" hidden><div class="ob" role="dialog" aria-modal="true" aria-labelledby="ob-title" id="ob"></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const post = (u, b) => fetch(u, { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(b) })
+  .then(async r => { if (!r.ok) throw new Error(`${r.status} ${await r.text()}`); return r.json(); });
+const money = n => n ? '$' + Number(n).toLocaleString('en-US') : 'Rent not listed';
+const band = s => s == null ? '' : s >= 70 ? 'go' : s >= 45 ? 'caution' : 'stop';
+const bandColor = s => s == null ? 'var(--none)' : s >= 70 ? 'var(--go)' : s >= 45 ? 'var(--caution)' : 'var(--stop)';
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+// ---------- what a person can care about ----------
+const PRI = [["crime","Safety"],["commute","Commute"],["rent","Rent"],["maintenance","Upkeep"],["accessibility","Access"]];
+const PRI_LONG = { crime:"Safety", commute:"Commute", rent:"Rent", maintenance:"Building upkeep", accessibility:"Accessibility" };
+const NEEDS = [["step_free","Step-free access"],["elevator","Elevator"],["bike","I bike"],["car","I drive"]];
+const WEIGHT_WORDS = ["Don't care","A little","Somewhat","Matters","A lot","Dealbreaker"];
+const PERSONAS = {
+  "Commuter":        { p:{crime:2, commute:5, rent:4, maintenance:3, accessibility:1}, needs:[] },
+  "Wheelchair user": { p:{crime:3, commute:3, rent:3, maintenance:3, accessibility:5}, needs:["step_free","elevator"] },
+  "Budget first":    { p:{crime:2, commute:2, rent:5, maintenance:3, accessibility:1}, needs:[] },
+  "Family":          { p:{crime:5, commute:3, rent:3, maintenance:5, accessibility:2}, needs:[] },
+};
+
+let profile = store.get('bys.profile', null);
+let homes = [];
+let found = null;        // { neighborhoods, trace }
+let current = null;      // the home whose report is open
+let runId = 0;
+
+// ---------- map ----------
+const map = L.map('map', { zoomControl:false, attributionControl:true, maxZoom:16 }).setView([40.735, -73.95], 12);
+L.control.zoom({ position:'bottomright' }).addTo(map);
+// Esri Light Gray Canvas: keyless (CARTO now needs a key). Base + street-name labels on top.
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/';
+L.tileLayer(ESRI + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { attribution:'Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap', maxZoom:16 }).addTo(map);
+L.tileLayer(ESRI + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom:16, pane:'shadowPane' }).addTo(map);
+const homeLayer = L.layerGroup().addTo(map);
+const detailLayer = L.layerGroup().addTo(map);
+let workMarker = null;
+const KIND = { subway:['#0039A6','Subway'], citibike:['#0aa3d8','Citi Bike dock'], crime:['#EE352E','Felony report'],
+               '311':['#FF6319','311 complaint'], portfolio:['#7c3aed',"Landlord's other buildings"],
+               construction:['#808183','Construction'], news:['#B933AD','In the news'] };
+const legend = L.control({ position:'bottomleft' });
+legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.id = 'legend'; d.hidden = true; return d; };
+legend.addTo(map);
+
+function searchRequest() {
+  return { budget:+profile.budget, bedrooms: profile.beds === '' ? null : +profile.beds, work_address: profile.work || null,
+           priorities: profile.priorities, needs: profile.needs, max_listings: 10,
+           neighborhoods: (profile.hoods || '').split(',').map(s => s.trim()).filter(Boolean) };
+}
+
+// ---------- onboarding: three stops ----------
+let step = 0;
+const STOPS = ["You", "Basics", "Priorities"];
+function openOnboarding(at = 0) {
+  profile = profile || { name:'', email:'', work:'', budget:2400, beds:'1', hoods:'',
+                         priorities:{ crime:3, commute:3, rent:3, maintenance:3, accessibility:3 }, needs:[] };
+  step = at; $('onboarding').hidden = false; renderStep();
+}
+function renderStep() {
+  const line = STOPS.map((_, i) => `<span class="stop ${i <= step ? 'done' : ''}"></span>${i < STOPS.length - 1 ? `<span class="track ${i < step ? 'done' : ''}"></span>` : ''}`).join('');
+  let body = '';
+  if (step === 0) body = `
+    <h3 id="ob-title">Find a place the city's records back up</h3>
+    <p class="lede">We search live listings, then check every one against HPD violations, NYPD reports and live subway and Citi Bike data.</p>
+    <label class="field"><span>Your name</span><input type="text" id="o-name" value="${esc(profile.name)}" autocomplete="given-name"></label>
+    <label class="field"><span>Email <small>(optional, stays on this device)</small></span><input type="email" id="o-email" value="${esc(profile.email)}" autocomplete="email"></label>`;
+  if (step === 1) body = `
+    <h3 id="ob-title">Where you work and what you can spend</h3>
+    <p class="lede">We use your work address to time the commute by subway, bike and car.</p>
+    <label class="field"><span>Work address</span><input type="text" id="o-work" value="${esc(profile.work)}" placeholder="350 5th Ave, Manhattan"></label>
+    <div class="two">
+      <label class="field"><span>Max rent per month</span><input type="number" id="o-budget" min="500" step="50" value="${esc(profile.budget)}"></label>
+      <label class="field"><span>Bedrooms</span><select id="o-beds">${[['','Any'],['0','Studio'],['1','1 bedroom'],['2','2 bedrooms'],['3','3 or more']]
+        .map(([v, l]) => `<option value="${v}" ${String(profile.beds) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+    <label class="field"><span>Neighborhoods <small>(optional, or let Claude pick)</small></span><input type="text" id="o-hoods" value="${esc(profile.hoods)}" placeholder="Astoria, Crown Heights"></label>`;
+  if (step === 2) body = `
+    <h3 id="ob-title">What matters to you</h3>
+    <p class="lede">Every home gets one match score, weighted the way you set these.</p>
+    <div class="presets">Start from
+      ${Object.keys(PERSONAS).map(n => `<button class="toggle" data-persona="${esc(n)}" aria-pressed="${profile.persona === n}">${esc(n)}</button>`).join('')}</div>
+    <div class="weights">${PRI.map(([k]) => `<div class="weight">
+        <label for="w-${k}">${PRI_LONG[k]}</label>
+        <input type="range" id="w-${k}" min="0" max="5" value="${profile.priorities[k] ?? 3}" data-pri="${k}">
+        <output id="wo-${k}">${WEIGHT_WORDS[profile.priorities[k] ?? 3]}</output></div>`).join('')}</div>
+    <div class="toggles" role="group" aria-label="Needs">${NEEDS.map(([k, l]) =>
+      `<button class="toggle" data-need="${k}" aria-pressed="${profile.needs.includes(k)}">${l}</button>`).join('')}</div>`;
+  $('ob').innerHTML = `
+    <div class="sign"><div class="wordmark"><b aria-hidden="true">B</b>Before You Sign</div>
+      <div class="line" aria-hidden="true">${line}</div>
+      <div class="line-labels" aria-hidden="true">${STOPS.map(s => `<span>${s}</span>`).join('')}</div></div>
+    <div class="body">${body}<p class="error" id="o-err" role="alert"></p></div>
+    <div class="nav"><button class="quiet" id="o-back" ${step === 0 ? 'hidden' : ''}>Back</button><span></span>
+      <button class="primary" id="o-next">${step === 2 ? 'Find my homes' : 'Continue'}</button></div>`;
+  $('ob').querySelectorAll('[data-pri]').forEach(r => r.oninput = () => {
+    profile.priorities[r.dataset.pri] = +r.value; profile.persona = null; $('wo-' + r.dataset.pri).textContent = WEIGHT_WORDS[+r.value];
+    $('ob').querySelectorAll('[data-persona]').forEach(b => b.setAttribute('aria-pressed', 'false')); });
+  $('ob').querySelectorAll('[data-need]').forEach(b => b.onclick = () => { const k = b.dataset.need;
+    profile.needs = profile.needs.includes(k) ? profile.needs.filter(x => x !== k) : [...profile.needs, k];
+    b.setAttribute('aria-pressed', profile.needs.includes(k)); });
+  $('ob').querySelectorAll('[data-persona]').forEach(b => b.onclick = () => { applyPersona(b.dataset.persona); renderStep(); });
+  $('o-back').onclick = () => { readStep(); step--; renderStep(); };
+  $('o-next').onclick = () => {
+    readStep();
+    if (step === 0 && !profile.name.trim()) { $('o-err').textContent = 'Add your name to continue.'; return $('o-name').focus(); }
+    if (step === 1 && !(+profile.budget >= 500)) { $('o-err').textContent = 'Enter a monthly budget of at least $500.'; return $('o-budget').focus(); }
+    if (step < 2) { step++; renderStep(); return; }
+    $('onboarding').hidden = true; store.set('bys.profile', profile); startSearch(false);
+  };
+  const first = $('ob').querySelector('input, button.toggle'); if (first) first.focus();
+}
+function readStep() {
+  const v = id => $(id) ? $(id).value : undefined;
+  if (step === 0) { profile.name = v('o-name').trim(); profile.email = v('o-email').trim(); }
+  if (step === 1) { profile.work = v('o-work').trim(); profile.budget = +v('o-budget'); profile.beds = v('o-beds'); profile.hoods = v('o-hoods').trim(); }
+}
+function applyPersona(name) { const p = PERSONAS[name]; profile.priorities = { ...p.p }; profile.needs = [...p.needs]; profile.persona = name; }
+
+// ---------- sign bar ----------
+function renderSignbar() {
+  $('signbar').hidden = false; $('board').hidden = false;
+  const beds = profile.beds === '' ? '' : profile.beds === '0' ? ', studio' : `, ${profile.beds} BR`;
+  $('who-am-i').innerHTML = `<strong>${esc(profile.name)}</strong>, up to ${money(profile.budget)}${beds}${profile.work ? `, works at ${esc(profile.work.split(',')[0])}` : ''}`;
+  $('personas').innerHTML = Object.keys(PERSONAS).map(n =>
+    `<button class="persona" data-p="${esc(n)}" aria-pressed="${profile.persona === n}">${esc(n)}</button>`).join('');
+  $('personas').querySelectorAll('[data-p]').forEach(b => b.onclick = () => {
+    applyPersona(b.dataset.p); store.set('bys.profile', profile); renderSignbar(); rescore(); });
+}
+
+// ---------- search, then score every home ----------
+async function startSearch(useCache) {
+  renderSignbar(); closeReport(); homeLayer.clearLayers(); homes = []; renderStations();
+  const key = JSON.stringify([profile.budget, profile.beds, profile.work, profile.hoods]);
+  const cached = store.get('bys.find', null);
+  if (useCache && cached && cached.key === key) { found = cached.found; homes = cached.listings.map(l => ({ ...l })); }
+  else {
+    $('progress').textContent = 'Claude is choosing neighborhoods for you and searching live listings. This takes about a minute.';
+    $('again-btn').disabled = true;
+    try { const r = await post('/api/find', searchRequest());
+          if (r.error) throw new Error(r.error);
+          found = { neighborhoods:r.neighborhoods, trace:r.trace }; homes = r.listings.map(l => ({ ...l }));
+          store.set('bys.find', { key, found, listings:r.listings }); }
+    catch (e) { $('progress').textContent = `The listing search didn't finish (${e.message}). Add a listing below to check it.`; return; }
+    finally { $('again-btn').disabled = false; }
+  }
+  $('areas').innerHTML = (found.neighborhoods || []).map(h => `<span class="area" title="${esc(h.why)}">${esc(h.name)}</span>`).join('');
+  await rescore();
+  const m = location.hash.match(/home=(\d+)/); if (m) openReport(+m[1]);   // deep link: #home=0 opens the best match
+}
+
+async function rescore() {
+  const id = ++runId;
+  if (!homes.length) { $('progress').textContent = 'No listings came back. Add one below, or search again with a higher budget.'; renderStations(); return; }
+  const calls = found?.trace?.length;
+  $('progress').textContent = `Checking ${homes.length} homes against city records${calls ? ` (Claude made ${calls} web searches to find them)` : ''}.`;
+  homes.forEach(h => { h.fit = undefined; h.fresh = true; }); drawHomes(); renderStations();
+  const sreq = searchRequest();
+  await Promise.all(homes.map(h => post('/api/score', { sreq, listing: listingOf(h) })
+    .then(r => { if (id !== runId) return; Object.assign(h, r); drawHomes(); renderStations(); })
+    .catch(e => { h.error = e.message; renderStations(); })));
+  if (id !== runId) return;
+  const placed = homes.filter(h => h.place);
+  $('board-title').textContent = `${placed.length} homes, best match first`;
+  $('progress').textContent = `Ranked for ${profile.persona ? profile.persona.toLowerCase() : 'your priorities'}${calls ? `. Claude made ${calls} web searches to find them` : ''}. Pick a home to see everything the city knows about it.`;
+  if (placed.length && !current) map.fitBounds(placed.map(h => [h.place.lat, h.place.lon]).concat(workMarker ? [workMarker.getLatLng()] : []),
+    { paddingTopLeft:[370, 90], paddingBottomRight:[60, 60] });
+  if (current) renderMatch(current);
+}
+const listingOf = h => ({ address:h.address, rent:h.rent, bedrooms:h.bedrooms, url:h.url, title:h.title, neighborhood:h.neighborhood, source:h.source });
+
+function drawHomes() {
+  homeLayer.clearLayers();
+  homes.forEach((h, i) => {
+    if (!h.place) return;
+    const scored = h.fit != null;
+    const cls = `bullet mapbullet ${band(h.fit)} ${scored ? '' : 'pending'} ${current === h ? 'current' : ''} ${scored && h.fresh ? 'pop' : ''}`;
+    if (scored) h.fresh = false;
+    L.marker([h.place.lat, h.place.lon], { title:h.address, keyboard:true,
+      icon:L.divIcon({ className:'', iconSize:[40,40], iconAnchor:[20,20], html:`<div class="${cls}">${scored ? h.fit : '…'}</div>` }) })
+      .bindTooltip(`<b>${esc(h.address)}</b><br>${money(h.rent)}, match ${scored ? h.fit : 'pending'}`, { direction:'top', offset:[0,-18] })
+      .on('click', () => openReport(i)).addTo(homeLayer);
+    const work = (h.points || []).find(p => p.kind === 'work');
+    if (work && !workMarker) workMarker = L.marker([work.lat, work.lon], { interactive:false,
+      icon:L.divIcon({ className:'', iconSize:[46,26], iconAnchor:[23,13], html:'<div class="worksign">Work</div>' }) }).addTo(map);
+  });
+}
+
+function renderStations() {
+  const order = homes.map((h, i) => ({ h, i })).sort((a, b) => (b.h.fit ?? -1) - (a.h.fit ?? -1));
+  $('stations').innerHTML = order.length ? order.map(({ h, i }) => `<li><button data-i="${i}" aria-current="${current === h}">
+      <span class="bullet small ${band(h.fit)}" aria-label="match ${h.fit ?? 'pending'}">${h.fit ?? (h.error ? '!' : '…')}</span>
+      <span><span class="addr">${esc(h.address)}</span><br><span class="sub">${money(h.rent)}${h.bedrooms != null ? `, ${h.bedrooms === 0 ? 'studio' : h.bedrooms + ' BR'}` : ''}${h.neighborhood ? `, ${esc(h.neighborhood)}` : ''}${h.error ? `. ${esc(h.error)}` : ''}</span></span>
+    </button></li>`).join('') : '<li class="empty">Homes appear here as we find them.</li>';
+  $('stations').querySelectorAll('button[data-i]').forEach(b => b.onclick = () => openReport(+b.dataset.i));
+}
+
+$('add-btn').onclick = async () => {
+  const address = $('add-addr').value.trim(); if (!address) return $('add-addr').focus();
+  const l = { address, rent: $('add-rent').value ? +$('add-rent').value : null, url: $('add-url').value.trim(), title: address, source:'Added by you', fresh:true };
+  homes.push(l); ['add-addr','add-rent','add-url'].forEach(id => $(id).value = ''); renderStations();
+  try { Object.assign(l, await post('/api/score', { sreq: searchRequest(), listing: listingOf(l) })); }
+  catch (e) { l.error = e.message; }
+  drawHomes(); renderStations(); if (l.place) map.panTo([l.place.lat, l.place.lon]);
+};
+
+// ---------- the report ----------
+function closeReport() {
+  $('report').classList.remove('open'); $('report').setAttribute('aria-hidden', 'true');
+  detailLayer.clearLayers(); $('legend').hidden = true; current = null; drawHomes(); renderStations();
+}
+$('r-close').onclick = closeReport;
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && current) closeReport(); });
+
+function renderMatch(h) {
+  const el = $('r-match'); if (!el) return;
+  el.innerHTML = `<span class="bullet ${band(h.fit)}">${h.fit ?? '–'}</span>
+    <div><p>Match for ${profile.persona ? 'a ' + esc(profile.persona.toLowerCase()) : esc(profile.name)}, out of 100</p>
+    <div class="bars">${PRI.map(([k, l]) => { const v = (h.by_priority || {})[k];
+      return `<div>${l}<b>${v ? v.score : '–'}</b><div class="meter"><i style="width:${v ? v.score : 0}%;background:${bandColor(v && v.score)}"></i></div><small>${WEIGHT_WORDS[profile.priorities[k] ?? 3]}</small></div>`; }).join('')}</div></div>`;
+}
+
+function lane(r) {
+  const figures = (r.stats || []).length ? `<div class="figures">${r.stats.map(s =>
+    `<div class="figure"><b>${esc(s.value)}</b><span>${esc(s.label)}${s.note ? `, ${esc(s.note)}` : ''}</span></div>`).join('')}</div>` : '';
+  const findings = (r.flags || []).map(f => `<div class="finding"><i class="${esc(f.level)}" aria-label="${esc(f.level)}"></i>
+    <div>${esc(f.text)}${f.source ? `<a href="${esc(f.source)}" target="_blank" rel="noopener">Source</a>` : ''}</div></div>`).join('');
+  const trace = (r.trace || []).length ? `<details class="more"><summary>Claude made ${r.trace.length} web searches for this</summary><ul>${
+    r.trace.map(t => `<li>${t.tool === 'read_pages' ? 'Read' : 'Searched'}: ${esc(t.input.query || (t.input.urls || []).join(', '))}</li>`).join('')}</ul></details>` : '';
+  return `<h3><span>${esc(r.title)}</span>${r.score != null ? `<span class="bullet ${band(r.score)}" aria-label="score ${r.score}">${r.score}</span>` : ''}</h3>
+    <p class="summary">${esc(r.summary)}</p>${figures}${findings}${trace}
+    <details class="more"><summary>Raw records</summary><pre>${esc(JSON.stringify(r.data, null, 2))}</pre></details>`;
+}
+
+async function openReport(i, byRank) {
+  if (byRank !== false && location.hash.includes('home=') && i === +location.hash.split('home=')[1]) {
+    const ranked = homes.filter(x => x.place).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1)); history.replaceState(null, '', ' ');
+    i = homes.indexOf(ranked[i]); }
+  const h = homes[i]; if (!h || !h.place) return;
+  current = h; drawHomes(); renderStations(); detailLayer.clearLayers();
+  $('report').classList.add('open'); $('report').setAttribute('aria-hidden', 'false');
+  map.flyTo([h.place.lat, h.place.lon], 16, { duration:.6 });
+  if (window.innerWidth > 900) setTimeout(() => map.panBy([Math.min(window.innerWidth * .23, 330), 0], { animate:true }), 650);
+  $('r-title').textContent = h.title && h.title !== h.address ? h.title : h.address;
+  $('r-meta').innerHTML = `${esc(h.address)}<br>${money(h.rent)}${h.bedrooms != null ? `, ${h.bedrooms === 0 ? 'studio' : h.bedrooms + ' bedroom'}` : ''}${h.url ? `, <a href="${esc(h.url)}" target="_blank" rel="noopener">see the listing on ${esc(h.source || 'the site')}</a>` : ''}`;
+  const names = (await fetch('/api/tracks').then(r => r.json())).filter(n => n !== 'listing' || h.url || h.rent);
+  const WEB = ['landlord', 'rights', 'listing', 'neighborhood'];
+  $('r-body').innerHTML = `<div class="match" id="r-match"></div>
+    <div class="verdict" id="r-verdict"><p class="waiting">Claude is reading everything below to grade this home.</p></div>
+    <div class="who" id="r-who" hidden><h3>Who to call</h3><div id="r-who-list"></div></div>
+    ${names.map(n => `<section class="lane loading" id="l-${n}"><h3>${esc(n[0].toUpperCase() + n.slice(1))}</h3>
+      <p class="summary">${WEB.includes(n) ? 'Claude is searching the web and city records' : 'Reading city records'}</p></section>`).join('')}`;
+  $('r-body').scrollTop = 0; $('r-close').focus();
+  renderMatch(h);
+  const req = { address:h.place.label, listing_url:h.url || null, rent:h.rent || null, work_address:profile.work || null,
+                budget:+profile.budget, bedrooms: profile.beds === '' ? null : +profile.beds,
+                priorities:profile.priorities, needs:profile.needs, quick:false };
+  const done = [];
+  const results = await Promise.all(names.map(n => post('/api/track/' + n, { place:h.place, req })
+    .catch(e => ({ track:n, title:n, summary:`This check didn't finish: ${e.message}`, flags:[], error:true }))
+    .then(r => {
+      if (current !== h) return r;
+      const el = $('l-' + n);
+      if (r.skip) el.remove(); else { el.classList.remove('loading'); el.innerHTML = lane(r); }
+      done.push(r); drawDetail(r); renderWho(done);
+      return r;
+    })));
+  if (current !== h) return;
+  try {
+    const v = await post('/api/verdict', { place:h.place, results, priorities:profile.priorities });
+    if (current !== h) return;
+    $('r-verdict').innerHTML = `<div class="placard" aria-label="Grade ${esc(v.grade)}"><div class="letter">${esc(v.grade)}</div><div class="cap">Before You Sign grade</div></div>
+      <div><h3>${esc(v.headline)}</h3><ul>${(v.top_reasons || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      ${(v.ask_before_signing || []).length ? `<div class="ask"><h4>Ask before you sign</h4><ul>${v.ask_before_signing.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>`;
+  } catch (e) { $('r-verdict').innerHTML = `<p class="waiting">The grade didn't load (${esc(e.message)}). Every finding below still stands.</p>`; }
+}
+
+function renderWho(results) {
+  const acts = results.flatMap(r => r.actions || []); if (!acts.length) return;
+  $('r-who').hidden = false;
+  $('r-who-list').innerHTML = acts.map(a => `<div class="act"><b>${esc(a.label)}</b>${esc(a.detail)}${a.url ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('');
+}
+
+function drawDetail(r) {
+  if (r.geojson) L.geoJSON(r.geojson, { style:{ color:'#000', weight:2, fillOpacity:.45, fillColor:bandColor(current && current.fit) } }).addTo(detailLayer);
+  for (const p of r.points || []) {
+    if (p.kind === 'work') continue;
+    const [c] = KIND[p.kind] || ['#808183'];
+    L.circleMarker([p.lat, p.lon], { radius: p.kind === 'portfolio' ? 7 : 5, color:'#fff', weight:1, fillColor:c, fillOpacity:.9, kind:p.kind })
+      .bindTooltip(esc(p.label)).addTo(detailLayer);
+  }
+  const present = new Set(); detailLayer.eachLayer(l => l.options && l.options.kind && present.add(l.options.kind));
+  $('legend').innerHTML = Object.entries(KIND).filter(([k]) => present.has(k)).map(([, [c, l]]) => `<div><i style="background:${c}"></i>${l}</div>`).join('');
+  $('legend').hidden = !present.size;
+}
+
+// ---------- start ----------
+$('edit-btn').onclick = () => openOnboarding(1);
+$('again-btn').onclick = () => startSearch(false);
+if (profile && profile.name) startSearch(true); else openOnboarding(0);
+</script>
+</body>
+</html>
