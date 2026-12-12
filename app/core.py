@@ -172,8 +172,8 @@ def _parse_json(msg) -> dict:
     return json.loads(m.group(0))
 
 
-async def claude_json(system: str, user: str, max_tokens: int = 2000) -> dict:
-    """One-shot: ask Claude for a single JSON object and parse it."""
+async def _api_json(system: str, user: str, max_tokens: int = 2000) -> dict:
+    """One-shot via the Anthropic API."""
     msg = await claude().messages.create(
         model=CLAUDE_MODEL, max_tokens=max_tokens, system=system + JSON_NOTE,
         messages=[{"role": "user", "content": user}],
@@ -217,9 +217,9 @@ async def _run_tool(name: str, args: dict) -> str:
     return f"unknown tool {name}"
 
 
-async def claude_agent(system: str, user: str, max_turns: int = 6,
-                       max_tokens: int = 3000) -> tuple[dict, list[dict]]:
-    """Let Claude call Tavily tools until it can answer. Returns (json_answer, trace)."""
+async def _api_agent(system: str, user: str, max_turns: int = 6,
+                     max_tokens: int = 3000) -> tuple[dict, list[dict]]:
+    """Tool-use loop via the Anthropic API."""
     import asyncio
     trace: list[dict] = []
     messages = [{"role": "user", "content": user}]
@@ -326,3 +326,94 @@ def validate(r: dict) -> list[str]:
     except TypeError as e:
         errs.append(f"not JSON-serializable: {e}")
     return errs
+
+
+# ---------- backend switch: Anthropic API, or the local Claude Code CLI ----------
+# No ANTHROPIC_API_KEY? We run `claude -p` (Claude Code, logged in on this machine) instead.
+# Same prompts, same Tavily tools, same return values. Force one with CLAUDE_BACKEND=api|cli.
+
+import asyncio as _asyncio
+import shutil as _shutil
+import tempfile as _tempfile
+
+
+def _backend() -> str:
+    b = os.getenv("CLAUDE_BACKEND")
+    if b in ("api", "cli"):
+        return b
+    return "api" if os.getenv("ANTHROPIC_API_KEY") or not _shutil.which("claude") else "cli"
+
+
+def _extract_json(text: str) -> dict:
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError(f"Claude returned no JSON: {text[:200]}")
+    return json.loads(m.group(0))
+
+
+async def _cli(system: str, prompt: str, timeout: float = 60) -> str:
+    """One headless Claude Code call with no tools; returns the reply text."""
+    proc = await _asyncio.create_subprocess_exec(
+        "claude", "-p", "--output-format", "json", "--model", os.getenv("CLAUDE_CLI_MODEL", "sonnet"),
+        "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--system-prompt", system,
+        stdin=_asyncio.subprocess.PIPE, stdout=_asyncio.subprocess.PIPE, stderr=_asyncio.subprocess.PIPE,
+        cwd=_tempfile.gettempdir())
+    try:
+        out, err = await _asyncio.wait_for(proc.communicate(prompt.encode()), timeout)
+    except _asyncio.TimeoutError:
+        proc.kill()
+        raise
+    if proc.returncode != 0:
+        raise RuntimeError(f"claude CLI failed: {(err or out).decode()[:200]}")
+    data = json.loads(out.decode())
+    if data.get("is_error"):
+        raise RuntimeError(f"claude CLI error: {str(data.get('result'))[:200]}")
+    return data.get("result", "")
+
+
+_CLI_TOOLS = """You can use these tools. They run on live web data (Tavily):
+- web_search: {"query": str, "topic": "general"|"news", "time_range": "day"|"week"|"month"|"year", "include_domains": [str]}
+- read_pages: {"urls": [up to 3 URLs]}
+Each turn, reply with EXACTLY ONE JSON object, nothing else:
+  to use tools:  {"tools": [{"name": "web_search", "input": {...}}, ...]}   (up to 3 calls, they run in parallel)
+  when done:     {"final": <your answer JSON>}"""
+
+
+async def _cli_agent(system: str, user: str, max_turns: int = 4, max_tokens: int = 0) -> tuple[dict, list[dict]]:
+    trace: list[dict] = []
+    history = ""
+    sys_prompt = system + "\n\n" + _CLI_TOOLS
+    for turn in range(max_turns):
+        last = turn == max_turns - 1
+        prompt = (user + ("\n\n# Tool results so far\n" + history if history else "")
+                  + ("\n\nNo more tools: reply now with {\"final\": ...}." if last else ""))
+        reply = _extract_json(await _cli(sys_prompt, prompt))
+        if "final" in reply or last:
+            final = reply.get("final", reply)
+            return (final if isinstance(final, dict) else {}), trace
+        calls = [c for c in reply.get("tools", []) if isinstance(c, dict)][:3]
+        if not calls:
+            return reply, trace
+        outs = await _asyncio.gather(*[_run_tool(c.get("name", ""), c.get("input") or {}) for c in calls],
+                                     return_exceptions=True)
+        for c, o in zip(calls, outs):
+            trace.append({"tool": c.get("name"), "input": c.get("input") or {}})
+            history += f"\n## {c.get('name')} {json.dumps(c.get('input'))}\n" + (
+                f"error: {o}" if isinstance(o, Exception) else o[:6000]) + "\n"
+    raise RuntimeError("agent ran out of turns")
+
+
+async def claude_json(system: str, user: str, max_tokens: int = 2000) -> dict:
+    """One-shot: ask Claude for a single JSON object and parse it."""
+    if _backend() == "cli":
+        return _extract_json(await _cli(system + JSON_NOTE, user))
+    return await _api_json(system, user, max_tokens)
+
+
+async def claude_agent(system: str, user: str, max_turns: int = 6,
+                       max_tokens: int = 3000) -> tuple[dict, list[dict]]:
+    """Let Claude call Tavily tools (web_search, read_pages) until it can answer.
+    Returns (json_answer, trace). Uses the API, or Claude Code when there's no API key."""
+    if _backend() == "cli":
+        return await _cli_agent(system + JSON_NOTE, user, max_turns)
+    return await _api_agent(system, user, max_turns, max_tokens)
