@@ -614,7 +614,7 @@ async function openReport(i, byRank) {
     .then(r => {
       if (tok !== openId) return r;
       const el = $('l-' + n); if (!el) return r;
-      if (r.skip) el.remove(); else { el.classList.remove('loading'); el.innerHTML = lane(r); }
+      if (r.skip || /^Couldn't read the listing/.test(r.summary || '')) el.remove(); else { el.classList.remove('loading'); el.innerHTML = lane(r); }
       done.push(r); drawDetail(r); renderWho(done);
       return r;
     })));
