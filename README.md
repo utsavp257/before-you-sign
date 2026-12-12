@@ -47,29 +47,29 @@ Flow: **search page** (budget, beds, work address, priorities 0–5, needs) → 
 Claude + Tavily find real listings) → **quick ranking** of each listing on open data and live transit → **personal fit
 score** → click a listing for the **deep dive** (every lane in full, with Claude + Tavily).
 
-### 1. Building: maintenance & accessibility
+### 1. Building: maintenance & accessibility (Stacks)
 **Files:** `app/tracks/building.py` · **Feeds:** maintenance, accessibility
 - Hazardous violations, heat and elevator complaints; elevator building or walk-up, floors; red flag if you need step-free access.
 - Deep dive: Claude rewrites the violations in plain English.
 
-### 2. Landlord & who to call
+### 2. Landlord & who to call (Utsav)
 **Files:** `app/tracks/landlord.py`, `app/tracks/rights.py` · deep dive only
 - Claude + Tavily profile who's behind the LLC (cited), plus the landlord's other buildings and their violations.
 - Council member by name, 311 for heat, rent history, free legal aid.
 
-### 3. Finder & rent (critical path)
+### 3. Finder & rent, critical path (Alan)
 **Files:** `app/finder.py`, `app/tracks/listing.py` · **Feeds:** rent
 - Claude picks neighborhoods for your budget, commute and priorities, then drives Tavily to find real listings with
   address, rent and URL. It never invents listings.
 - Deep dive: live market rent vs. your budget, move-in cost, FARE Act broker-fee check.
 
-### 4. Commute & safety
+### 4. Commute & safety (Diante)
 **Files:** `app/tracks/commute.py`, `app/tracks/neighborhood.py` · **Feeds:** commute, crime, accessibility
 - Door-to-door time by subway (with the line), Citi Bike, car/Uber and walking; live MTA alerts; live Citi Bike
   docks; step-free stations with live elevator status.
 - Crime compared with the precinct average; deep dive adds live block news.
 
-### 5. Search page, UI, verdict & demo
+### 5. Search page, UI, verdict & demo (Eva)
 **Files:** `static/search.html`, `static/index.html`, `app/main.py`
 - The search page: priority sliders and needs, ranked listing cards with a bar per priority, map pins coloured by fit, persona buttons.
 - The deep dive: verdict with personal fit, map layers, "Who to call". Owns the demo recording.

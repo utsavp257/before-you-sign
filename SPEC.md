@@ -40,11 +40,11 @@ ranked list + map            click a listing
 
 | Lane | Owner | Files you own | Runs in |
 |---|---|---|---|
-| 1. Building: maintenance & accessibility | | `app/tracks/building.py` | quick ranking + deep dive |
-| 2. Landlord & who to call | | `app/tracks/landlord.py`, `app/tracks/rights.py` | deep dive |
-| 3. **Finder** & rent | | `app/finder.py`, `app/tracks/listing.py` | search + deep dive |
-| 4. Commute & safety | | `app/tracks/commute.py`, `app/tracks/neighborhood.py` | quick ranking + deep dive |
-| 5. Search page, UI, verdict & demo | | `static/search.html`, `static/index.html`, `app/main.py` (not the last 3 lines) | everything you see |
+| 1. Building: maintenance & accessibility | **Stacks** | `app/tracks/building.py` | quick ranking + deep dive |
+| 2. Landlord & who to call | **Utsav** | `app/tracks/landlord.py`, `app/tracks/rights.py` | deep dive |
+| 3. **Finder** & rent | **Alan** | `app/finder.py`, `app/tracks/listing.py` | search + deep dive |
+| 4. Commute & safety | **Diante** | `app/tracks/commute.py`, `app/tracks/neighborhood.py` | quick ranking + deep dive |
+| 5. Search page, UI, verdict & demo | **Eva** | `static/search.html`, `static/index.html`, `app/main.py` (not the last 3 lines) | everything you see |
 
 `rights.py` moved from lane 3 to lane 2, because lane 3 now owns the finder, which is the critical path.
 
@@ -95,7 +95,7 @@ ranking. Crashes become error cards, so the rest keeps going.
 
 ## 4. Lane specs (Must by 1:55, Should by 2:15)
 
-### Lane 1: Building, maintenance & accessibility · `building.py`
+### Lane 1: Building, maintenance & accessibility · `building.py` · Stacks
 **Must**
 1. `scores={"maintenance": …, "accessibility": …}`. Stats: `Open Class C`, `Heat complaints (12 mo)`, `Elevator` (yes/walk-up), `Floors`.
 2. **Accessibility:** PLUTO `bldgclass` (`D*` = elevator, `C*` = walk-up) and `numfloors` (`64uk-42ks`); HPD
@@ -105,7 +105,7 @@ ranking. Crashes become error cards, so the rest keeps going.
 **Should:** heat complaints per winter for 3 winters; "new in the last 30 days".
 **Done when:** quick mode under 3 s with no AI calls; the deep dive shows plain-English flags.
 
-### Lane 2: Landlord & who to call · `landlord.py`, `rights.py` (deep dive only)
+### Lane 2: Landlord & who to call · `landlord.py`, `rights.py` (deep dive only) · Utsav
 **Must**
 1. `landlord.py` → `claude_agent`: profile the people behind the LLC (lawsuits, HPD or AG actions, news, Reddit),
    every claim cited; `trace=trace`; `scores={"maintenance": …}`. Plus the **portfolio** from open data
@@ -114,7 +114,7 @@ ranking. Crashes become error cards, so the rest keeps going.
 **Should:** worst-landlord list; tenant help nearby; next community board meeting.
 **Done when:** the deep dive shows cited landlord flags, "Claude ran N Tavily calls", portfolio stats and a named council member.
 
-### Lane 3: Finder & rent · `finder.py`, `listing.py` (**critical path**)
+### Lane 3: Finder & rent · `finder.py`, `listing.py` (**critical path**) · Alan
 *The stub is written but **untested**, because it needs keys. Test it first:*
 `uv run python scripts/find.py --budget 2400 --beds 1 --work "350 5th Ave Manhattan"`
 
@@ -133,7 +133,7 @@ ranking. Crashes become error cards, so the rest keeps going.
 **Should:** return `why` for each listing ("matches: under budget, 1 train to work").
 **Done when:** `scripts/find.py` prints 6+ real listings with working URLs, ranked.
 
-### Lane 4: Commute & safety · `commute.py`, `neighborhood.py`
+### Lane 4: Commute & safety · `commute.py`, `neighborhood.py` · Diante
 *`commute.py` already works (live MTA alerts, live Citi Bike, step-free stations, bike/car/walk times). Quick mode
 must stay under 5 s: it already makes no AI calls.*
 **Must**
@@ -143,7 +143,7 @@ must stay under 5 s: it already makes no AI calls.*
 4. `neighborhood.py`: `scores={"crime": …}` compared with the precinct average; in **full mode only**, live block news via `claude_agent`.
 **Done when:** quick mode under 5 s on 10 listings in parallel; the commute card shows every mode and the line name.
 
-### Lane 5: Search page, UI, verdict & demo · `search.html`, `index.html`, `main.py`
+### Lane 5: Search page, UI, verdict & demo · `search.html`, `index.html`, `main.py` · Eva
 *`/find` already works end to end (`static/search.html`): form, sliders, needs, ranked cards with priority bars, map
 pins coloured by fit, and click-through to the deep dive (`/?address=…` auto-runs).*
 **Must**
