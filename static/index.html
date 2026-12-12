@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Before You Sign</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --ink:#16181d; --muted:#6b7280; --line:#e5e7eb; --bg:#f7f6f2; --card:#fff;
+          --red:#dc2626; --amber:#d97706; --green:#16a34a; --accent:#1d4ed8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:20px 24px 12px; }
+  h1 { margin:0; font-size:28px; letter-spacing:-.02em; }
+  h1 span { color:var(--red); }
+  .tag { color:var(--muted); margin-top:2px; }
+  form { display:grid; grid-template-columns: 1.2fr 1.5fr auto; gap:8px; padding:0 24px 16px; }
+  input, textarea { font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  textarea { grid-column: 1 / 3; min-height:42px; resize:vertical; }
+  button { font:inherit; font-weight:600; padding:10px 18px; border:0; border-radius:10px; background:var(--ink); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); gap:16px; padding:0 24px 24px; }
+  #map { height: 640px; border-radius:14px; border:1px solid var(--line); position:sticky; top:12px; }
+  #verdict { display:none; background:var(--ink); color:#fff; border-radius:14px; padding:16px 18px; margin-bottom:12px; }
+  #verdict .grade { font-size:44px; font-weight:800; float:left; margin-right:16px; line-height:1; }
+  #verdict h2 { margin:0 0 6px; font-size:18px; }
+  #verdict ul { margin:6px 0 0; padding-left:18px; }
+  #verdict .ask { clear:both; margin-top:10px; padding-top:10px; border-top:1px solid #333; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:12px; }
+  .card h3 { margin:0; font-size:16px; display:flex; justify-content:space-between; align-items:center; }
+  .score { font-size:13px; font-weight:700; padding:2px 10px; border-radius:99px; color:#fff; }
+  .summary { color:var(--muted); margin:4px 0 8px; font-size:14px; }
+  .flag { display:flex; gap:8px; padding:6px 0; border-top:1px solid var(--line); font-size:14px; }
+  .dot { width:10px; height:10px; border-radius:50%; flex:none; margin-top:6px; }
+  .red { background:var(--red); } .amber { background:var(--amber); } .green { background:var(--green); }
+  .flag a { color:var(--accent); font-size:12px; margin-left:4px; }
+  .loading { color:var(--muted); font-style:italic; }
+  details { font-size:12px; color:var(--muted); margin-top:6px; }
+  pre { white-space:pre-wrap; font-size:11px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } #map { height:360px; position:static; } form { grid-template-columns:1fr; } textarea { grid-column:auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Before You <span>Sign</span></h1>
+  <div class="tag">Paste a NYC apartment listing. Get every red flag in 30 seconds.</div>
+</header>
+<form id="f">
+  <input id="address" placeholder="Address, e.g. 123 Main St, Brooklyn" required>
+  <input id="url" placeholder="Listing URL (optional)">
+  <button id="go">Check it</button>
+  <textarea id="text" placeholder="…or paste the listing text (works when the site blocks extraction)"></textarea>
+</form>
+<main>
+  <div id="map"></div>
+  <div>
+    <div id="verdict"></div>
+    <div id="cards"></div>
+  </div>
+</main>
+<script>
+const map = L.map('map').setView([40.73, -73.97], 12);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+  { attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 20 }).addTo(map);
+let layer = L.layerGroup().addTo(map);
+const COLORS = { crime: '#dc2626', '311': '#d97706' };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const scoreColor = s => s == null ? '#9ca3af' : s >= 75 ? 'var(--green)' : s >= 50 ? 'var(--amber)' : 'var(--red)';
+
+function renderCard(r) {
+  const el = document.getElementById('card-' + r.track);
+  const flags = (r.flags || []).map(f => `<div class="flag"><span class="dot ${esc(f.level)}"></span>
+      <div>${esc(f.text)}${f.source ? ` <a href="${esc(f.source)}" target="_blank">source</a>` : ''}</div></div>`).join('');
+  el.innerHTML = `<h3>${esc(r.title)} <span class="score" style="background:${scoreColor(r.score)}">${r.score ?? '–'}</span></h3>
+    <div class="summary">${esc(r.summary)} <span style="font-size:11px">(${r.seconds}s)</span></div>${flags}
+    <details><summary>raw data</summary><pre>${esc(JSON.stringify(r.data, null, 2))}</pre></details>`;
+  if (r.geojson) L.geoJSON(r.geojson, { style: { color: '#16181d', weight: 3, fillOpacity: .35, fillColor: '#1d4ed8' } }).addTo(layer);
+  for (const p of r.points || [])
+    L.circleMarker([p.lat, p.lon], { radius: 5, color: COLORS[p.kind] || '#6b7280', weight: 1, fillOpacity: .7 })
+      .bindTooltip(esc(p.label)).addTo(layer);
+}
+
+function renderVerdict(v) {
+  const el = document.getElementById('verdict');
+  el.style.display = 'block';
+  el.innerHTML = `<div class="grade">${esc(v.grade)}</div><h2>${esc(v.headline)}</h2>
+    <ul>${(v.top_reasons || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <div class="ask"><b>Ask before you sign:</b><ul>${(v.ask_before_signing || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+}
+
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault();
+  const go = document.getElementById('go'); go.disabled = true;
+  const req = { address: address.value, listing_url: url.value || null, listing_text: text.value || null };
+  const cards = document.getElementById('cards'); const verdict = document.getElementById('verdict');
+  verdict.style.display = 'none'; layer.clearLayers();
+  cards.innerHTML = '<div class="card loading">Finding the building…</div>';
+  try {
+    const gr = await fetch('/api/geocode?address=' + encodeURIComponent(req.address));
+    if (!gr.ok) throw new Error((await gr.json()).detail);
+    const place = await gr.json();
+    map.setView([place.lat, place.lon], 17);
+    L.marker([place.lat, place.lon]).bindPopup(esc(place.label)).addTo(layer).openPopup();
+    const names = await (await fetch('/api/tracks')).json();
+    cards.innerHTML = names.map(n => `<div class="card loading" id="card-${n}">Checking ${n}…</div>`).join('');
+    const results = await Promise.all(names.map(n =>
+      fetch('/api/track/' + n, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ place, req }) })
+        .then(r => r.json()).then(r => (renderCard(r), r))));
+    verdict.style.display = 'block'; verdict.innerHTML = '<span class="loading">Weighing it all up…</span>';
+    const v = await fetch('/api/verdict', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ place, results }) }).then(r => r.json());
+    renderVerdict(v);
+  } catch (err) {
+    cards.innerHTML = `<div class="card">Error: ${esc(err.message)}</div>`;
+  } finally { go.disabled = false; }
+};
+</script>
+</body>
+</html>
