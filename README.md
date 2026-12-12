@@ -43,9 +43,9 @@ contract, each lane's must/should items and the timeline.
 
 ## The 5 lanes
 
-Flow: **search page** (budget, beds, work address, priorities 0–5, needs) → **finder** (Claude picks neighborhoods,
+Flow: **onboarding** (sign in, work address, budget, beds, priorities 0–5, needs) → **finder** (Claude picks neighborhoods,
 Claude + Tavily find real listings) → **quick ranking** of each listing on open data and live transit → **personal fit
-score** → click a listing for the **deep dive** (every lane in full, with Claude + Tavily).
+score** shown on a **full-screen map** → click a home for the **home drawer** (every lane in full, with Claude + Tavily).
 
 ### 1. Building: maintenance & accessibility (Stacks)
 **Files:** `app/tracks/building.py` · **Feeds:** maintenance, accessibility
@@ -69,10 +69,13 @@ score** → click a listing for the **deep dive** (every lane in full, with Clau
   docks; step-free stations with live elevator status.
 - Crime compared with the precinct average; deep dive adds live block news.
 
-### 5. Search page, UI, verdict & demo (Eva)
-**Files:** `static/search.html`, `static/index.html`, `app/main.py`
-- The search page: priority sliders and needs, ranked listing cards with a bar per priority, map pins coloured by fit, persona buttons.
-- The deep dive: verdict with personal fit, map layers, "Who to call". Owns the demo recording.
+### 5. App UI, verdict & demo (Eva)
+**Files:** `static/app.html` (new, served at `/`), `static/search.html`, `static/index.html`, `app/main.py`
+- **Onboarding:** sign in (name only), then work address, budget and bedrooms, then priority sliders, needs and persona presets.
+- **Full-screen map** of every home found, each pin labelled with its match score, plus a top-5 list.
+- **Home drawer:** click a pin to see everything about that home: match score and per-priority bars, verdict, every
+  lane's findings, "Who to call", and the home's layers on the map.
+- Owns the demo script and the recording.
 
 ### Check before you push
 ```bash

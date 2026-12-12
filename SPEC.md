@@ -8,16 +8,21 @@ violations, your commute, and who to call.
 
 Judges score 1–5 on: **Local impact** (breaks ties) · **It works** · **Real Claude + Tavily** · **Demo clarity**.
 
-## The flow
+## The flow (what the user sees)
 ```
-/find (search.html)          you: budget, beds, work, priorities, needs
-   │ POST /api/find          lane 3 finder.py: Claude picks 3 neighborhoods → Claude drives Tavily to find REAL listings
-   ▼
-   │ POST /api/score ×N      for each listing, in parallel: geocode → QUICK lanes (building, commute, neighborhood;
-   │                         open data + live MTA/Citi Bike, no AI, < 5 s) + rent score → personal fit 0–100
-   ▼
-ranked list + map            click a listing
-   │ /?address=…             deep dive (index.html): ALL lanes in full mode (Claude + Tavily) + verdict + who to call
+1. ONBOARDING (3 short steps, one screen each)
+   Sign in (name only, no real auth) → Work address + budget + bedrooms → Priorities (5 sliders) + needs
+   Saved in localStorage as the "profile"; "Edit preferences" reopens it.
+        │ POST /api/find  (finder.py: Claude picks neighborhoods → Claude drives Tavily to find REAL listings)
+        ▼
+2. THE MAP (full screen): every home is a pin showing its match score (0–100, coloured)
+   POST /api/score ×N in parallel (quick lanes, open data + live transit, < 5 s each) → pins appear as they're scored
+   Work pin, neighborhood labels Claude picked, "Claude ran N Tavily calls" in a corner
+        │ click a pin
+        ▼
+3. THE HOME (side drawer over the map): EVERYTHING we have on that home
+   Match score + per-priority bars → verdict + "Who to call" → one section per lane, run in FULL mode
+   (/api/track/{name} with the profile + listing) → the home's layers (subway, Citi Bike, crime, portfolio) on the map
 ```
 
 ---
@@ -44,7 +49,7 @@ ranked list + map            click a listing
 | 2. Landlord & who to call | **Utsav** | `app/tracks/landlord.py`, `app/tracks/rights.py` | deep dive |
 | 3. **Finder** & rent | **Alan** | `app/finder.py`, `app/tracks/listing.py` | search + deep dive |
 | 4. Commute & safety | **Diante** | `app/tracks/commute.py`, `app/tracks/neighborhood.py` | quick ranking + deep dive |
-| 5. Search page, UI, verdict & demo | **Eva** | `static/search.html`, `static/index.html`, `app/main.py` (not the last 3 lines) | everything you see |
+| 5. App UI (onboarding, map, home drawer), verdict & demo | **Eva** | `static/app.html` (new), `static/search.html`, `static/index.html`, `app/main.py` (not the last 3 lines) | everything you see |
 
 `rights.py` moved from lane 3 to lane 2, because lane 3 now owns the finder, which is the critical path.
 
@@ -143,20 +148,60 @@ must stay under 5 s: it already makes no AI calls.*
 4. `neighborhood.py`: `scores={"crime": …}` compared with the precinct average; in **full mode only**, live block news via `claude_agent`.
 **Done when:** quick mode under 5 s on 10 listings in parallel; the commute card shows every mode and the line name.
 
-### Lane 5: Search page, UI, verdict & demo · `search.html`, `index.html`, `main.py` · Eva
-*`/find` already works end to end (`static/search.html`): form, sliders, needs, ranked cards with priority bars, map
-pins coloured by fit, and click-through to the deep dive (`/?address=…` auto-runs).*
-**Must**
-1. Make `/` serve the search page and move the deep dive to `/building` (update the link in `search.html`).
-   Edit only the routes at the top of `main.py`; leave the last 3 lines (search router) alone.
-2. Search page polish: a clear hero line, a loading state per card, the neighborhoods Claude picked with its reason,
-   and "Claude ran N Tavily calls" visible.
-3. Deep dive: verdict with personal fit (`fit_score` from `app.core`, priorities passed along in the URL), map
-   legend and toggles per point kind, and "Who to call".
-4. **Persona buttons** that preset the sliders: "Commuter" (commute 5, rent 4) and "Wheelchair user" (accessibility
-   5, `step_free`). Same search, different ranking. This is the strongest demo moment.
-**Demo:** own the script and the recording. Before recording, run `DEMO_CACHE=1 uv run uvicorn app.main:app --port 8000`
-and do one full run.
+### Lane 5: App UI (onboarding → map → home), verdict & demo · `app.html`, `main.py` · Eva
+*Build one page, `static/app.html`, served at `/`. Reuse the code in `search.html` (form, `/api/find`, `/api/score`,
+Leaflet) and `index.html` (card rendering, verdict). Both already work, so this is mostly re-arranging them. Plain
+HTML/JS with Leaflet from unpkg, the same as today; no build step and no framework installs.*
+
+**Must, in this order. Each step is demo-able on its own, so push after each.**
+1. **Route:** in `main.py`, make `/` return `static/app.html`. Keep `/find` and the old `/` page reachable
+   (e.g. `/check`) as fallbacks. Leave the last 3 lines (search router) alone.
+2. **Onboarding (3 steps, one card each, with a progress dots and Back/Next):**
+   - **Step 1, Sign in:** name, plus optional email (cosmetic). **No real auth or passwords.** Store it in `localStorage.profile`.
+   - **Step 2, Basics:** work address, max rent, bedrooms (studio / 1 / 2 / 3+).
+   - **Step 3, What matters:** five 0–5 sliders labelled Safety (`crime`), Commute, Rent, Maintenance, Accessibility,
+     plus needs chips (Step-free, Elevator, I bike, I drive) and optional neighborhoods. A **persona chip row**
+     ("Commuter", "Wheelchair user", "Budget first") presets the sliders.
+   - **Finish → "Find my homes"** builds a `SearchRequest` from the profile and goes to the map. A returning user
+     (profile in localStorage) skips straight to the map; an "Edit preferences" button reopens onboarding.
+3. **The map (full screen):**
+   - Call `/api/find`, then `/api/score` for every listing in parallel. Show each home as a **pin labelled with its
+     match score** (`L.divIcon` with the number inside a coloured circle: green ≥ 70, amber ≥ 45, red below), added
+     as each score arrives.
+   - A work pin; a top bar showing "Hi {name} · {N} homes · $budget · Edit preferences"; a status line while loading
+     ("Claude is picking neighborhoods…", "Found 9 listings · Claude ran 7 Tavily calls · scoring…").
+   - A small ranked list (top 5) in a corner panel; clicking an item pans to its pin and opens it.
+   - Hovering a pin shows a tooltip with the address, rent and match score.
+4. **The home drawer** (click a pin, opens from the right, about 40% width, full height, map still visible):
+   - Header: address, rent, beds, listing link and source, big **match score**, and one bar per priority (from
+     `/api/score`'s `by_priority`).
+   - Then call **every track in full mode**: `POST /api/track/{name}` with
+     `req = {address, listing_url, rent, work_address, budget, bedrooms, priorities, needs, quick: false}`.
+     Render each result as a section (reuse `renderCard` from `index.html`: stats, flags, actions, the "Claude ran N
+     Tavily calls" trace). Sections fill in as each lane returns.
+   - Then `POST /api/verdict` with the results. Show the grade, headline and reasons at the top of the drawer, and
+     **"Who to call"** (every result's `actions`).
+   - Draw the home's own layers on the main map while the drawer is open: footprint, nearby subway, Citi Bike docks,
+     crime dots and landlord portfolio, each with its own colour. Clear them when the drawer closes.
+5. **Personal verdict:** in `main.py`'s `/api/verdict`, accept `priorities` (optional) and include them in the prompt so
+   the headline is personal ("Great commute for you, but the building fails on maintenance"). Return
+   `fit_score(results, priorities)` with it (import `fit_score` from `app.core`).
+
+**Should**
+6. Map legend and layer toggles (`L.control.layers`) for the drawer layers.
+7. Switching the persona chip re-scores the existing listings (re-call `/api/score` only, not `/api/find`) and the
+   pins re-colour live. This is the strongest demo moment.
+8. Mobile: the drawer becomes a bottom sheet under 900 px.
+
+**Design:** keep the current palette (ink #16181d, red/amber/green, warm off-white #f7f6f2). The map is the hero:
+edge-to-edge, light CARTO tiles. Big, legible score pins. The drawer reads like a report, not a dashboard.
+
+**Demo:** own the script and the recording (section 7). Before recording, run
+`DEMO_CACHE=1 uv run uvicorn app.main:app --port 8000`, do one full run, and keep the profile in localStorage so the
+recording starts at the map, or record onboarding once and trim it.
+
+**Done when:** a fresh browser goes onboarding → map with 6+ scored pins → click → a drawer with every lane, the verdict
+and "Who to call", without touching the terminal.
 
 ---
 
@@ -179,12 +224,13 @@ If a merge breaks either check, revert that PR with `git revert -m 1 <sha>`.
 | ≤ 3:00 | Submit |
 
 ## 7. Demo script (≤ 2:00)
-1. **0:00 Hook.** "Finding an apartment in New York: 500 listings, a 15-minute viewing, and you sign for a year. The
-   city knows which buildings have no heat, but no listing site tells you."
-2. **0:15 Search as the Commuter:** $2,400, 1 bedroom, work at 350 5th Ave. Claude picks 3 neighborhoods and explains
-   why; Tavily finds live listings; each one gets ranked against HPD, NYPD, live MTA and live Citi Bike data.
-3. **0:50 Switch to the Wheelchair-user persona:** the same listings re-rank. Walk-ups drop, and listings near
-   step-free stations rise.
-4. **1:10 Click the top listing:** the City Hall file decoded. Plain-English violations, the landlord's portfolio,
-   "Claude ran 6 Tavily calls", the commute by line, and who to call.
-5. **1:50 Close.** "Before you sign, know what the city knows."
+1. **0:00 Hook.** "Finding an apartment in New York: hundreds of listings, a 15-minute viewing, a year-long lease. The
+   city knows which buildings have no heat. No listing site tells you."
+2. **0:12 Onboarding, fast.** "I'm Maya. I work at 350 5th Ave, my budget is $2,400, and safety and commute matter most."
+   Three quick screens.
+3. **0:30 The map.** Claude picks 3 neighborhoods and Tavily finds live listings. Pins pop in with match scores
+   computed from HPD violations, NYPD, live MTA and live Citi Bike. "Claude ran 7 Tavily calls."
+4. **0:55 Switch persona to "Wheelchair user."** Pins re-colour live; walk-ups drop and homes near step-free stations rise.
+5. **1:10 Click the top home.** The drawer: match 82, then the City Hall file decoded. Plain-English violations, the
+   landlord's 25-building portfolio, commute by line with today's MTA alerts, and who to call (council member by name).
+6. **1:50 Close.** "Before you sign, know what the city knows."
