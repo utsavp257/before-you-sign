@@ -31,11 +31,24 @@ async def search_page():
     return FileResponse(STATIC / "search.html")
 
 
+_find_cache: dict[str, tuple[float, dict]] = {}
+
+
 @router.post("/api/find")
 async def api_find(sreq: SearchRequest):
+    # Same search within 30 min → same listings instantly (live searches take 30-60 s).
+    import json as _json, time as _time
+    key = _json.dumps([sreq.budget, sreq.bedrooms, (sreq.work_address or "").strip().lower(),
+                       sorted(n.lower() for n in sreq.neighborhoods), sreq.max_listings])
+    hit = _find_cache.get(key)
+    if hit and _time.time() - hit[0] < 1800:
+        return hit[1]
     try:
         listings, hoods, trace = await find_listings(sreq)
-        return {"neighborhoods": hoods, "listings": listings, "trace": trace}
+        out = {"neighborhoods": hoods, "listings": listings, "trace": trace}
+        if listings:
+            _find_cache[key] = (_time.time(), out)
+        return out
     except Exception as e:
         traceback.print_exc()
         return {"neighborhoods": [], "listings": [], "trace": [], "error": "The listing search didn't finish. Try again."}

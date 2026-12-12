@@ -556,8 +556,10 @@ function lane(r) {
     r.trace.map(t => `<li>${t.tool === 'read_pages' ? 'Read' : 'Searched'}: ${esc(t.input.query || (t.input.urls || []).join(', '))}</li>`).join('')}</ul></details>` : '';
   const summary = (r.actions || []).length && /\d+\s+things?\s+you\s+can\s+do/i.test(r.summary || '') ? 'See Who to call above.' : r.summary;
   return `<h3><span>${esc(r.title)}</span>${r.score != null ? `<span class="bullet ${band(r.score)}" aria-label="score ${r.score}">${r.score}</span>` : ''}</h3>
-    <p class="summary">${esc(summary)}</p>${figures}${findings}${r.track === 'commute' ? (r.actions || []).map(a =>
-      `<p class="planner"><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.label)}</a> <span class="sub">${esc(a.detail)}</span></p>`).join('') : ''}${trace}
+    <p class="summary">${esc(summary)}</p>${figures}${findings}${r.track === 'commute' ? (r.actions || []).map(a => {
+      const w = (r.points || []).find(p => p.kind === 'work'), h = current && current.place;
+      const href = w && h ? `/lane4/commute?from=${h.lat},${h.lon},${encodeURIComponent(h.label || '')}&to=${w.lat},${w.lon},${encodeURIComponent(String(w.label || '').replace(/^Work:\s*/, ''))}` : a.url;
+      return `<p class="planner"><a href="${esc(href)}" target="_blank" rel="noopener">${esc(a.label)}</a> <span class="sub">${esc(a.detail)}</span></p>`;}).join('') : ''}${trace}
     <details class="more"><summary>Raw records</summary><pre>${esc(JSON.stringify(r.data, null, 2))}</pre></details>`;
 }
 
